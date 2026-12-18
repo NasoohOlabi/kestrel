@@ -54,6 +54,16 @@ func (g *gateway) browserMAC(n string) string {
 	return g.sign("dashboard:" + g.hash + ":" + n)
 }
 
+func (g *gateway) setBrowserSession(w http.ResponseWriter, signedIn bool) {
+	c := &http.Cookie{Name: browserCookie, Path: "/", Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode, MaxAge: -1}
+	if signedIn {
+		n := random()
+		c.Value = n + "." + g.browserMAC(n)
+		c.MaxAge = 34560000
+	}
+	http.SetCookie(w, c)
+}
+
 func (g *gateway) browserSignedIn(r *http.Request) bool {
 	cookie, err := r.Cookie(browserCookie)
 	if err != nil {
@@ -94,8 +104,8 @@ func (g *gateway) dashboard(w http.ResponseWriter, r *http.Request) {
 			monitor.Execute(w, v)
 			return
 		}
-		c := &http.Cookie{Name: browserCookie, Path: "/", Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode, MaxAge: -1}
-		if r.PostForm.Get("action") != "logout" {
+		signIn := r.PostForm.Get("action") != "logout"
+		if signIn {
 			v.Username = r.PostForm.Get("username")
 			if !g.login.allow(6, time.Minute) {
 				status = http.StatusTooManyRequests
@@ -103,14 +113,10 @@ func (g *gateway) dashboard(w http.ResponseWriter, r *http.Request) {
 			} else if !equal(password(r.PostForm.Get("password"), g.salt), g.hash) || !equal(v.Username, g.user) {
 				status = http.StatusUnauthorized
 				v.Message = "Incorrect username or password. Check your credentials and try again."
-			} else {
-				n := random()
-				c.Value = n + "." + g.browserMAC(n)
-				c.MaxAge = 34560000
 			}
 		}
 		if v.Message == "" {
-			http.SetCookie(w, c)
+			g.setBrowserSession(w, signIn)
 			http.Redirect(w, r, "/dashboard", 303)
 			return
 		}
