@@ -188,31 +188,38 @@ func (g *gateway) authorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method == "GET" {
-		renderHTML(w, r, http.StatusOK, loginPage, loginView{Client: id, Action: r.URL.RequestURI()})
+		renderHTML(w, r, http.StatusOK, loginPage, loginView{Client: id, Action: r.URL.RequestURI(), Signed: g.browserSignedIn(r)})
 		return
 	}
 	if r.Header.Get("Origin") != g.origin || !form(w, r) {
 		fail(w, 403)
 		return
 	}
-	username := r.PostForm.Get("username")
-	if !g.login.allow(6, time.Minute) {
-		renderHTML(w, r, http.StatusTooManyRequests, loginPage, loginView{
-			Client:   id,
-			Action:   r.URL.RequestURI(),
-			Username: username,
-			Error:    "Too many sign-in attempts. Wait one minute and try again.",
-		})
-		return
-	}
-	if !equal(password(r.PostForm.Get("password"), g.salt), g.hash) || !equal(username, g.user) {
-		renderHTML(w, r, http.StatusUnauthorized, loginPage, loginView{
-			Client:   id,
-			Action:   r.URL.RequestURI(),
-			Username: username,
-			Error:    "Incorrect username or password. Check your credentials and try again.",
-		})
-		return
+	if r.PostForm.Get("action") == "allow" {
+		if !g.browserSignedIn(r) {
+			renderHTML(w, r, http.StatusUnauthorized, loginPage, loginView{Client: id, Action: r.URL.RequestURI(), Error: "Your session ended. Sign in to continue."})
+			return
+		}
+	} else {
+		username := r.PostForm.Get("username")
+		if !g.login.allow(6, time.Minute) {
+			renderHTML(w, r, http.StatusTooManyRequests, loginPage, loginView{
+				Client:   id,
+				Action:   r.URL.RequestURI(),
+				Username: username,
+				Error:    "Too many sign-in attempts. Wait one minute and try again.",
+			})
+			return
+		}
+		if !equal(password(r.PostForm.Get("password"), g.salt), g.hash) || !equal(username, g.user) {
+			renderHTML(w, r, http.StatusUnauthorized, loginPage, loginView{
+				Client:   id,
+				Action:   r.URL.RequestURI(),
+				Username: username,
+				Error:    "Incorrect username or password. Check your credentials and try again.",
+			})
+			return
+		}
 	}
 	code := random()
 	g.mu.Lock()

@@ -259,3 +259,41 @@ func TestLoginUIAndIcons(t *testing.T) {
 		}
 	}
 }
+
+func TestBrowserApproval(t *testing.T) {
+	g := &gateway{origin: "https://test", user: "test", salt: random(), secret: random(), key: "dummy", clients: map[string]string{"app": "test.app:/oauth2redirect"}, codes: map[string]grant{}}
+	g.hash = password("test", g.salt)
+	request := func(method, path, body string, cookie *http.Cookie, origin string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, g.origin+path, strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		r.Header.Set("Origin", origin)
+		r.Header.Set("X-Forwarded-Proto", "https")
+		if cookie != nil {
+			r.AddCookie(cookie)
+		}
+		w := httptest.NewRecorder()
+		g.ServeHTTP(w, r)
+		return w
+	}
+	login := request("POST", "/dashboard", "username=test&password=test", nil, g.origin)
+	cookies := login.Result().Cookies()
+	if len(cookies) != 1 || cookies[0].SameSite != http.SameSiteLaxMode {
+		t.Fatal("missing browser session")
+	}
+	cookie := cookies[0]
+	path := "/oauth/authorize?client_id=app&redirect_uri=test.app:/oauth2redirect&response_type=code&state=" + random() + "&code_challenge_method=S256&code_challenge=" + digest(random())
+	page := request("GET", path, "", cookie, "")
+	if !strings.Contains(page.Body.String(), ">Allow</button>") || strings.Contains(page.Body.String(), `name="password"`) || len(g.codes) != 0 {
+		t.Fatal("expected consent only")
+	}
+	if request("POST", path, "action=allow", nil, g.origin).Code != 401 || request("POST", path, "action=allow", cookie, "https://other").Code != 403 {
+		t.Fatal("untrusted approval")
+	}
+	if request("POST", path, "action=allow", cookie, g.origin).Code != 303 || len(g.codes) != 1 {
+		t.Fatal("approval failed")
+	}
+	cookie.Value += "x"
+	if request("POST", path, "action=allow", cookie, g.origin).Code != 401 {
+		t.Fatal("accepted forged session")
+	}
+}

@@ -48,17 +48,25 @@ func (g *gateway) overview(now time.Time) overview {
 	return v
 }
 
+const browserCookie = "__Host-monitor"
+
+func (g *gateway) browserMAC(n string) string {
+	return g.sign("dashboard:" + g.hash + ":" + n)
+}
+
+func (g *gateway) browserSignedIn(r *http.Request) bool {
+	cookie, err := r.Cookie(browserCookie)
+	if err != nil {
+		return false
+	}
+	n, mac, _ := strings.Cut(cookie.Value, ".")
+	return challenge.MatchString(n) && equal(mac, g.browserMAC(n))
+}
+
 func (g *gateway) dashboard(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; manifest-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	const name = "__Host-monitor"
-	sign := func(n string) string { return g.sign("dashboard:" + g.hash + ":" + n) }
-	cookie, _ := r.Cookie(name)
-	signed := false
-	if cookie != nil {
-		n, mac, _ := strings.Cut(cookie.Value, ".")
-		signed = challenge.MatchString(n) && equal(mac, sign(n))
-	}
+	signed := g.browserSignedIn(r)
 	const formCookie = "__Host-kestrel-form"
 	nonce, err := r.Cookie(formCookie)
 	if err != nil || !challenge.MatchString(nonce.Value) {
@@ -86,7 +94,7 @@ func (g *gateway) dashboard(w http.ResponseWriter, r *http.Request) {
 			monitor.Execute(w, v)
 			return
 		}
-		c := &http.Cookie{Name: name, Path: "/", Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode, MaxAge: -1}
+		c := &http.Cookie{Name: browserCookie, Path: "/", Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode, MaxAge: -1}
 		if r.PostForm.Get("action") != "logout" {
 			v.Username = r.PostForm.Get("username")
 			if !g.login.allow(6, time.Minute) {
@@ -97,7 +105,7 @@ func (g *gateway) dashboard(w http.ResponseWriter, r *http.Request) {
 				v.Message = "Incorrect username or password. Check your credentials and try again."
 			} else {
 				n := random()
-				c.Value = n + "." + sign(n)
+				c.Value = n + "." + g.browserMAC(n)
 				c.MaxAge = 34560000
 			}
 		}

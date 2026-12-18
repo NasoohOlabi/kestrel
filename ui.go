@@ -463,6 +463,9 @@ var loginPage = template.Must(template.New("login").Parse(sharedHead + `
       <div class="alert" role="alert">{{.Error}}</div>
       {{- end}}
       <form id="login-form" name="login" method="post" action="{{.Action}}" autocomplete="on">
+        {{if .Signed}}
+        <button type="submit" class="submit" name="action" value="allow">Allow</button>
+        {{else}}
         <div class="field">
           <label for="username">Username</label>
           <input id="username" name="username" type="text" inputmode="text" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="next"{{if .Username}} value="{{.Username}}"{{end}} required>
@@ -472,6 +475,7 @@ var loginPage = template.Must(template.New("login").Parse(sharedHead + `
           <input id="password" name="password" type="password" autocomplete="current-password" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="go" required>
         </div>
         <button type="submit" class="submit">Sign in and allow</button>
+        {{end}}
       </form>
     </div>
   </section>
@@ -509,6 +513,7 @@ var homePage = template.Must(template.New("home").Parse(sharedHead + `
 `))
 
 type loginView struct {
+	Signed   bool
 	Client   string
 	Action   string
 	Username string
