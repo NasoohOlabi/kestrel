@@ -1,0 +1,5 @@
+.env*
+*.exe
+/openai-gateway
+*.pem
+*.key
