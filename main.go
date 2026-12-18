@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/pbkdf2"
 	"crypto/rand"
@@ -10,12 +11,15 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
+	"os/signal"
 	"regexp"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -105,7 +109,34 @@ func main() {
 		port = "8080"
 	}
 	srv := http.Server{Addr: ":" + port, Handler: g, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 125 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16384}
-	log.Fatal(srv.ListenAndServe())
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
+	defer stop()
+	ln, err := net.Listen("tcp", srv.Addr)
+	if err != nil {
+		log.Fatal(err)
+	}
+	if err := serve(ctx, &srv, ln); err != nil {
+		log.Fatal(err)
+	}
+	log.Print("shutdown complete")
+}
+
+func serve(ctx context.Context, srv *http.Server, ln net.Listener) error {
+	done := make(chan error, 1)
+	go func() { done <- srv.Serve(ln) }()
+	select {
+	case err := <-done:
+		return err
+	case <-ctx.Done():
+		log.Print("shutdown requested, draining requests")
+		drain, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := srv.Shutdown(drain); err != nil {
+			log.Printf("forcing shutdown after drain: %v", err)
+			return srv.Close()
+		}
+		return nil
+	}
 }
 func fail(w http.ResponseWriter, n int) { http.Error(w, http.StatusText(n), n) }
 func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {

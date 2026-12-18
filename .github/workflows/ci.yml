@@ -22,3 +22,11 @@ jobs:
           cache: false
       - run: go test ./...
       - run: go vet ./...
+      - name: Verify clean SIGTERM exit
+        run: |
+          go build -o "$RUNNER_TEMP/kestrel" .
+          PORT=18080 STATE_FILE="$RUNNER_TEMP/state.json" "$RUNNER_TEMP/kestrel" &
+          pid=$!
+          curl -fsS --retry 5 --retry-connrefused http://127.0.0.1:18080/healthz
+          kill -TERM "$pid"
+          wait "$pid"
