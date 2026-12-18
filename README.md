@@ -20,3 +20,4 @@ Rolling limits persist across sleep and restarts. Each device session gets 12 re
 
 Service logs correlate X-Request-ID, session fingerprint, status, duration, model and reported input/output tokens. Warnings fire at 240 and 270 daily attempts and on quota denials. Configure log alerts for those warnings. Request limits cannot enforce a billing cap. Monitor upstream usage. Health checks only report process availability.
 Open /dashboard with the gateway credentials to monitor rolling quotas, hourly attempts, stored app sessions and cumulative reported tokens. The dashboard refreshes every 30 seconds. Sign out to clear its browser cookie.
+Railway uses RAILWAY_RUN_UID=0 with STATE_FILE=/data/kestrel.json to initialize the root-owned mount. Linux startup drops privileges to UID/GID 65532 before serving.
