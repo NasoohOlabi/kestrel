@@ -220,6 +220,7 @@ func (g *gateway) authorize(w http.ResponseWriter, r *http.Request) {
 			})
 			return
 		}
+		g.setBrowserSession(w, true)
 	}
 	code := random()
 	g.mu.Lock()

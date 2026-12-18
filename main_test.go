@@ -296,4 +296,26 @@ func TestBrowserApproval(t *testing.T) {
 	if request("POST", path, "action=allow", cookie, g.origin).Code != 401 {
 		t.Fatal("accepted forged session")
 	}
+
+	failed := request("POST", path, "username=test&password=bad", nil, g.origin)
+	if failed.Code != 401 || len(failed.Result().Cookies()) != 0 {
+		t.Fatal("failed login set a session")
+	}
+	auth := request("POST", path, "username=test&password=test", nil, g.origin)
+	sessions := auth.Result().Cookies()
+	if auth.Code != 303 || len(sessions) != 1 {
+		t.Fatal("OAuth login did not remember browser")
+	}
+	session := sessions[0]
+	if !session.Secure || !session.HttpOnly || session.MaxAge <= 0 || session.SameSite != http.SameSiteLaxMode {
+		t.Fatal("invalid session attributes")
+	}
+	next := path[:strings.LastIndex(path, "=")+1] + digest(random())
+	if !strings.Contains(request("GET", next, "", session, "").Body.String(), ">Allow</button>") {
+		t.Fatal("OAuth session did not skip credentials")
+	}
+	logout := request("POST", "/dashboard", "action=logout", session, g.origin).Result().Cookies()
+	if len(logout) != 1 || logout[0].Name != session.Name || logout[0].Path != session.Path || logout[0].MaxAge >= 0 {
+		t.Fatal("logout did not clear OAuth session")
+	}
 }
