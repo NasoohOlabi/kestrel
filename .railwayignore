@@ -2,3 +2,5 @@
 !Dockerfile
 !go.mod
 !*.go
+!assets/
+!assets/*

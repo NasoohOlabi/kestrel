@@ -121,3 +121,141 @@ func TestPersistentSessions(t *testing.T) {
 		t.Fatal("secret rotation")
 	}
 }
+
+func TestLoginUIAndIcons(t *testing.T) {
+	g := &gateway{
+		origin:  "https://test",
+		user:    "alice",
+		salt:    random(),
+		secret:  random(),
+		key:     "dummy",
+		clients: map[string]string{"saddlebag": "app.saddlebag:/oauth2redirect"},
+		codes:   map[string]grant{},
+	}
+	g.hash = password("correct-horse-battery-staple", g.salt)
+
+	req := func(method, path string, form url.Values) *httptest.ResponseRecorder {
+		var body *strings.Reader
+		if form != nil {
+			body = strings.NewReader(form.Encode())
+		} else {
+			body = strings.NewReader("")
+		}
+		r := httptest.NewRequest(method, g.origin+path, body)
+		r.Header.Set("X-Forwarded-Proto", "https")
+		if method == "POST" {
+			r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			r.Header.Set("Origin", g.origin)
+		}
+		w := httptest.NewRecorder()
+		g.ServeHTTP(w, r)
+		return w
+	}
+
+	// Verify GET /oauth/authorize login UI & password vault attributes.
+	v := random()
+	authPath := "/oauth/authorize?client_id=saddlebag&redirect_uri=app.saddlebag:/oauth2redirect&response_type=code&state=" + random() + "&code_challenge_method=S256&code_challenge=" + digest(v)
+	w := req("GET", authPath, nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET authorize got %d", w.Code)
+	}
+	if ct := w.Header().Get("Content-Type"); ct != "text/html; charset=utf-8" {
+		t.Fatalf("unexpected Content-Type: %q", ct)
+	}
+	if cc := w.Header().Get("Cache-Control"); cc != "no-store" {
+		t.Fatalf("unexpected Cache-Control: %q", cc)
+	}
+	html := w.Body.String()
+	for _, want := range []string{
+		"<!DOCTYPE html>",
+		`<html lang="en">`,
+		`<link rel="icon" href="/favicon.ico"`,
+		`<link rel="icon" href="/favicon.svg" type="image/svg+xml"`,
+		`<link rel="apple-touch-icon" href="/apple-touch-icon.png"`,
+		`<link rel="manifest" href="/site.webmanifest"`,
+		`<form id="login-form" name="login" method="post" action="/oauth/authorize?`,
+		`<label for="username">Username</label>`,
+		`id="username" name="username" type="text"`,
+		`autocomplete="username"`,
+		`<label for="password">Password</label>`,
+		`id="password" name="password" type="password"`,
+		`autocomplete="current-password"`,
+		`<button type="submit"`,
+		"saddlebag",
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("login HTML missing %q", want)
+		}
+	}
+	for _, forbid := range []string{"ZgotmplZ", "<script", `autocomplete="off"`} {
+		if strings.Contains(html, forbid) {
+			t.Errorf("login HTML must not contain %q", forbid)
+		}
+	}
+
+	// Verify 401 re-renders login UI with error alert and preserves username (not password).
+	w = req("POST", authPath, url.Values{"username": {"alice"}, "password": {"wrong-secret-value"}})
+	if w.Code != http.StatusUnauthorized {
+		t.Fatalf("bad login got %d expected 401", w.Code)
+	}
+	if ct := w.Header().Get("Content-Type"); ct != "text/html; charset=utf-8" {
+		t.Fatalf("401 Content-Type got %q", ct)
+	}
+	errHTML := w.Body.String()
+	if !strings.Contains(errHTML, `role="alert"`) || !strings.Contains(errHTML, `value="alice"`) {
+		t.Errorf("401 HTML missing alert or preserved username")
+	}
+	if strings.Contains(errHTML, "wrong-secret-value") {
+		t.Errorf("401 HTML leaked submitted password")
+	}
+
+	// Exhaust remaining 5 attempts in the 6/min window and check 429 HTML UI.
+	for i := 0; i < 5; i++ {
+		if code := req("POST", authPath, url.Values{"username": {"alice"}, "password": {"bad"}}).Code; code != http.StatusUnauthorized {
+			t.Fatalf("attempt %d got %d", i+2, code)
+		}
+	}
+	w = req("POST", authPath, url.Values{"username": {"alice"}, "password": {"bad"}})
+	if w.Code != http.StatusTooManyRequests || !strings.Contains(w.Body.String(), `role="alert"`) {
+		t.Fatalf("rate limit got %d without alert HTML", w.Code)
+	}
+
+	// Verify brand landing page and all icon/manifest endpoints.
+	for _, tc := range []struct {
+		path, ct string
+		cache    string
+	}{
+		{"/", "text/html; charset=utf-8", "no-store"},
+		{"/favicon.ico", "image/x-icon", "public, max-age=86400"},
+		{"/favicon.svg", "image/svg+xml", "public, max-age=86400"},
+		{"/favicon-32.png", "image/png", "public, max-age=86400"},
+		{"/apple-touch-icon.png", "image/png", "public, max-age=86400"},
+		{"/icon-192.png", "image/png", "public, max-age=86400"},
+		{"/icon-512.png", "image/png", "public, max-age=86400"},
+		{"/site.webmanifest", "application/manifest+json", "public, max-age=86400"},
+	} {
+		w := req("GET", tc.path, nil)
+		if w.Code != http.StatusOK {
+			t.Errorf("GET %s got %d", tc.path, w.Code)
+		}
+		if ct := w.Header().Get("Content-Type"); ct != tc.ct {
+			t.Errorf("GET %s Content-Type got %q want %q", tc.path, ct, tc.ct)
+		}
+		if cc := w.Header().Get("Cache-Control"); cc != tc.cache {
+			t.Errorf("GET %s Cache-Control got %q want %q", tc.path, cc, tc.cache)
+		}
+		if w.Body.Len() == 0 {
+			t.Errorf("GET %s returned empty body", tc.path)
+		}
+		if tc.path == "/site.webmanifest" {
+			var m map[string]any
+			if err := json.Unmarshal(w.Body.Bytes(), &m); err != nil || m["name"] != "Kestrel" {
+				t.Errorf("invalid manifest: %v", err)
+			}
+		}
+		hw := req("HEAD", tc.path, nil)
+		if hw.Code != http.StatusOK || hw.Body.Len() != 0 {
+			t.Errorf("HEAD %s got %d len=%d", tc.path, hw.Code, hw.Body.Len())
+		}
+	}
+}

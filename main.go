@@ -8,7 +8,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"html/template"
 	"io"
 	"log"
 	"net/http"
@@ -128,6 +127,34 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		fail(w, 403)
 		return
 	}
+	if r.Method == "GET" || r.Method == "HEAD" {
+		switch r.URL.Path {
+		case "/":
+			renderHTML(w, r, http.StatusOK, homePage, nil)
+			return
+		case "/favicon.ico":
+			serveAsset(w, r, "image/x-icon", iconICO)
+			return
+		case "/favicon.svg":
+			serveAsset(w, r, "image/svg+xml", iconSVG)
+			return
+		case "/favicon-32.png":
+			serveAsset(w, r, "image/png", icon32PNG)
+			return
+		case "/apple-touch-icon.png":
+			serveAsset(w, r, "image/png", appleTouchIconPNG)
+			return
+		case "/icon-192.png":
+			serveAsset(w, r, "image/png", icon192PNG)
+			return
+		case "/icon-512.png":
+			serveAsset(w, r, "image/png", icon512PNG)
+			return
+		case "/site.webmanifest":
+			serveAsset(w, r, "application/manifest+json", siteManifest)
+			return
+		}
+	}
 	switch r.Method + " " + r.URL.Path {
 	case "GET /oauth/authorize", "POST /oauth/authorize":
 		g.authorize(w, r)
@@ -146,7 +173,6 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 var safe = regexp.MustCompile("^[A-Za-z0-9._~-]{16,256}$")
 var challenge = regexp.MustCompile("^[A-Za-z0-9_-]{43}$")
-var page = template.Must(template.New("login").Parse(`<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><title>Kestrel</title><h2>Kestrel | Authorize {{.}}</h2><p>Allow this app to make OpenAI requests until you revoke access. Only continue if you started sign-in in this app.</p><form method="post"><label>Username <input name="username" autocomplete="username" required></label><p><label>Password <input name="password" type="password" autocomplete="current-password" required></label></p><button>Sign in and allow</button></form>`))
 
 func form(w http.ResponseWriter, r *http.Request) bool {
 	r.Body = http.MaxBytesReader(w, r.Body, 8192)
@@ -162,19 +188,30 @@ func (g *gateway) authorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method == "GET" {
-		page.Execute(w, id)
+		renderHTML(w, r, http.StatusOK, loginPage, loginView{Client: id, Action: r.URL.RequestURI()})
 		return
 	}
 	if r.Header.Get("Origin") != g.origin || !form(w, r) {
 		fail(w, 403)
 		return
 	}
+	username := r.PostForm.Get("username")
 	if !g.login.allow(6, time.Minute) {
-		fail(w, 429)
+		renderHTML(w, r, http.StatusTooManyRequests, loginPage, loginView{
+			Client:   id,
+			Action:   r.URL.RequestURI(),
+			Username: username,
+			Error:    "Too many sign-in attempts. Wait one minute and try again.",
+		})
 		return
 	}
-	if !equal(password(r.PostForm.Get("password"), g.salt), g.hash) || !equal(r.PostForm.Get("username"), g.user) {
-		fail(w, 401)
+	if !equal(password(r.PostForm.Get("password"), g.salt), g.hash) || !equal(username, g.user) {
+		renderHTML(w, r, http.StatusUnauthorized, loginPage, loginView{
+			Client:   id,
+			Action:   r.URL.RequestURI(),
+			Username: username,
+			Error:    "Incorrect username or password. Check your credentials and try again.",
+		})
 		return
 	}
 	code := random()
