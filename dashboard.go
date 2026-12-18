@@ -13,6 +13,7 @@ type deviceRow struct {
 	Count            int
 }
 type overview struct {
+	CSRF                    string
 	Signed                  bool
 	Day, Minute, Left, Busy int
 	Input, Output           int64
@@ -58,10 +59,30 @@ func (g *gateway) dashboard(w http.ResponseWriter, r *http.Request) {
 		n, mac, _ := strings.Cut(cookie.Value, ".")
 		signed = challenge.MatchString(n) && equal(mac, sign(n))
 	}
-	v := overview{}
+	const formCookie = "__Host-kestrel-form"
+	nonce, err := r.Cookie(formCookie)
+	if err != nil || !challenge.MatchString(nonce.Value) {
+		nonce = &http.Cookie{Name: formCookie, Value: random(), Path: "/", Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode}
+		if r.Method == "GET" {
+			http.SetCookie(w, nonce)
+		}
+	}
+	csrf := g.sign("dashboard-form:" + nonce.Value)
+	v := overview{CSRF: csrf}
 	if r.Method == "POST" {
-		if r.Header.Get("Origin") != g.origin || !form(w, r) {
-			fail(w, 403)
+		origin := r.Header.Get("Origin")
+		site := r.Header.Get("Sec-Fetch-Site")
+		parsed := form(w, r)
+		trusted := origin == g.origin || ((origin == "" || origin == "null") && (site == "same-origin" || equal(r.PostForm.Get("csrf"), csrf)))
+		if !parsed || !trusted || site == "cross-site" {
+			nonce.Path = "/"
+			nonce.Secure = true
+			nonce.HttpOnly = true
+			nonce.SameSite = http.SameSiteStrictMode
+			http.SetCookie(w, nonce)
+			v.Message = "Sign-in failed. Please try again using this form."
+			w.WriteHeader(http.StatusForbidden)
+			monitor.Execute(w, v)
 			return
 		}
 		c := &http.Cookie{Name: name, Path: "/", Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode, MaxAge: -1}
@@ -87,6 +108,7 @@ func (g *gateway) dashboard(w http.ResponseWriter, r *http.Request) {
 	}
 	if signed {
 		v = g.overview(time.Now())
+		v.CSRF = csrf
 		w.Header().Set("Refresh", "30")
 	}
 	monitor.Execute(w, v)
@@ -95,7 +117,7 @@ func (g *gateway) dashboard(w http.ResponseWriter, r *http.Request) {
 var monitor = template.Must(template.New("monitor").Parse(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Kestrel · Monitor</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#101b22;color:#eef6f5;font:16px/1.5 system-ui}main{max-width:970px;margin:auto;padding:3vw 5vw}header,.line{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}header{border-bottom:1px solid #37464e;padding-bottom:16px}strong{font-size:21px}b,a{color:#80e3c2}small,footer,label{color:#adc0ca}h1{font-size:clamp(28px,5vw,44px);letter-spacing:-.04em;margin:28px 0 8px}h2{font-size:19px;margin:32px 0 10px}button,input{font:inherit;border:1px solid #56717a;border-radius:7px;padding:8px 14px;background:transparent;color:inherit}button{cursor:pointer}button:hover,button:focus,.primary{background:#80e3c2;color:#10242a}input{display:block;width:100%;margin:5px 0 20px}section{margin:10vh auto;max-width:360px}.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:16px;margin:24px 0}.stats div{border-top:1px solid #42535b;padding-top:12px}output{display:block;font:24px monospace;margin-top:6px}.plot{display:flex;gap:1%;align-items:end;height:145px;border-bottom:1px solid #56717a;background:repeating-linear-gradient(#253740 0 1px,transparent 1px 25%)}.plot div{flex:1;text-align:center;min-width:0;font:12px monospace}.plot i{display:block;background:#80e3c2;border-radius:3px 3px 0 0;margin-top:4px}progress{width:100%;accent-color:#80e3c2}table{width:100%;text-align:left;border-collapse:collapse;white-space:nowrap}td,th{padding:10px 12px 10px 0;border-bottom:1px solid #37464e}footer{margin-top:32px;font-size:14px}em{color:#ffc476}
-</style><main><header><strong><b>◢</b> Kestrel</strong>{{if .Signed}}<form method="post"><button name="action" value="logout">Sign out</button></form>{{end}}</header>
+</style><main><header><strong><b>◢</b> Kestrel</strong>{{if .Signed}}<form method="post"><input type="hidden" name="csrf" value="{{.CSRF}}"><button name="action" value="logout">Sign out</button></form>{{end}}</header>
 {{if .Signed}}<div class="line"><h1>Gateway activity</h1><a href="/dashboard">Refresh</a></div>
 <div class="line"><span>{{.Day}} of 300 requests · last 24 hours</span><b>{{.Left}} remaining</b></div><progress max="300" value="{{.Day}}"></progress>
 {{if ge .Day 240}}<em>Daily quota is at least 80% used.</em>{{end}}
@@ -105,4 +127,4 @@ var monitor = template.Must(template.New("monitor").Parse(`<!doctype html><html 
 <div class="line"><small>{{.Start}}</small><small>{{.Now}}</small></div>
 <h2>App sessions · {{len .Devices}}</h2>{{if .Devices}}<div style="overflow:auto"><table><tr><th>Client</th><th>Session</th><th>Last request (UTC)</th><th>Last minute</th></tr>{{range .Devices}}<tr><td>{{.Client}}</td><td><code>{{.ID}}</code></td><td>{{.Last}}</td><td>{{.Count}} / 12</td></tr>{{end}}</table></div>{{else}}No app sessions yet.{{end}}
 <footer>Updated {{.Now}} · Refreshes every 30 seconds · Quotas include failed attempts.</footer>
-{{else}}<section><h1>Gateway monitor</h1><form method="post"><p><em>{{.Message}}</em></p><label>Username<input name="username" autocomplete="username" required></label><label>Password<input name="password" type="password" autocomplete="current-password" required></label><button class="primary">Sign in</button></form></section>{{end}}</main></html>`))
+{{else}}<section><h1>Gateway monitor</h1><form method="post"><input type="hidden" name="csrf" value="{{.CSRF}}"><p><em>{{.Message}}</em></p><label>Username<input name="username" autocomplete="username" required></label><label>Password<input name="password" type="password" autocomplete="current-password" required></label><button class="primary">Sign in</button></form></section>{{end}}</main></html>`))
