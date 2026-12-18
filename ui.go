@@ -8,7 +8,7 @@ import (
 )
 
 var (
-	//go:embed assets/favicon.svg
+	//go:embed assets/icon.svg
 	iconSVG []byte
 	//go:embed assets/favicon.ico
 	iconICO []byte
