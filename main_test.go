@@ -281,6 +281,18 @@ func TestBrowserApproval(t *testing.T) {
 		t.Fatal("missing browser session")
 	}
 	cookie := cookies[0]
+	for _, method := range []string{"GET", "HEAD"} {
+		home := request(method, "/", "", cookie, "")
+		if home.Code != http.StatusFound || home.Header().Get("Location") != "/dashboard" || home.Header().Get("Cache-Control") != "no-store" {
+			t.Fatalf("%s signed-in launch: %d %v", method, home.Code, home.Header())
+		}
+	}
+	for _, visitor := range []*http.Cookie{nil, {Name: cookie.Name, Value: cookie.Value + "x"}} {
+		home := request("GET", "/", "", visitor, "")
+		if home.Code != http.StatusOK || !strings.Contains(home.Body.String(), "Kestrel Gateway") {
+			t.Fatal("expected public landing page")
+		}
+	}
 	path := "/oauth/authorize?client_id=app&redirect_uri=test.app:/oauth2redirect&response_type=code&state=" + random() + "&code_challenge_method=S256&code_challenge=" + digest(random())
 	page := request("GET", path, "", cookie, "")
 	if !strings.Contains(page.Body.String(), ">Allow</button>") || strings.Contains(page.Body.String(), `name="password"`) || len(g.codes) != 0 {
