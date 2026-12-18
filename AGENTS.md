@@ -6,4 +6,4 @@ Run `go test ./...` and `go vet ./...`. Push only the topic branch and open a pu
 
 Deploy completed features by merging the PR unless the user explicitly opts out of deployment. In that case leave the PR unmerged.
 
-Railway waits for CI on the merge commit before deploying to workspace 2, project and service `kestrel`, environment `production`. Do not bypass CI with `railway up`. Verify the checks pass, the deployment for the merged commit succeeds and the public `/healthz` endpoint returns HTTP 200 before reporting deployment complete.
+Railway waits for CI on the merge commit before deploying to workspace 2, project and service `kestrel`, environment `production`. Do not bypass CI with `railway up`. Monitor both the PR and the production rollout. After merge, follow CI and Railway for the exact merge SHA through replacement of the previous deployment. Check Railway project events and logs for both deployment IDs, including crashes during shutdown, and verify public `/healthz` returns HTTP 200. Investigate failures and report any handover issues even if the new deployment succeeds. Continue monitoring until the rollout is verified.

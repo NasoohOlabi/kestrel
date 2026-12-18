@@ -1,6 +1,6 @@
 # Kestrel
 
-Single-account Android gateway for OpenAI Responses. Go 1.25.3+, standard library only. Run `go test ./...` and `go vet ./...`. Merge a pull request into `main` to deploy. GitHub Actions runs tests and vet. Railway waits for successful checks before automatically deploying to the kestrel production service in workspace 2. Railway settings are managed on the service directly. Use one replica, serverless sleep, HTTP health check /healthz and public HTTPS port 8080. Sleep can delay the first request.
+Single-account Android gateway for OpenAI Responses. Go 1.25.3+, standard library only. Run `go test ./...` and `go vet ./...`. Merge a pull request into `main` to deploy. GitHub Actions runs tests and vet. Railway waits for successful checks before automatically deploying to the kestrel production service in workspace 2. Railway settings are managed on the service directly. Use one replica, serverless sleep, HTTP health check /healthz and public HTTPS port 8080. Sleep can delay the first request. Set Railway draining time to 15 seconds. On SIGTERM or interrupt Kestrel stops accepting connections, waits up to 10 seconds for active requests, then closes remaining connections. Longer requests can be interrupted during deployment.
 
 ## Android
 
