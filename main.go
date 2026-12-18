@@ -161,6 +161,10 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method == "GET" || r.Method == "HEAD" {
 		switch r.URL.Path {
 		case "/":
+			if g.browserSignedIn(r) {
+				http.Redirect(w, r, "/dashboard", http.StatusFound)
+				return
+			}
 			renderHTML(w, r, http.StatusOK, homePage, nil)
 			return
 		case "/favicon.ico":
