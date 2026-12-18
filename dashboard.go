@@ -9,10 +9,11 @@ import (
 )
 
 type deviceRow struct {
-	Client, ID, Last string
-	Count            int
+	Client, ID, Last, Label, Key string
+	Count                        int
 }
 type overview struct {
+	Managing                bool
 	CSRF                    string
 	Signed                  bool
 	Day, Minute, Left, Busy int
@@ -42,7 +43,7 @@ func (g *gateway) overview(now time.Time) overview {
 		if n := len(s.Requests); n > 0 {
 			last = time.Unix(s.Requests[n-1], 0).UTC().Format("02 Jan 15:04")
 		}
-		v.Devices = append(v.Devices, deviceRow{s.Client, id[:16], last, len(recent(s.Requests, t-60))})
+		v.Devices = append(v.Devices, deviceRow{Client: s.Client, ID: id[:16], Last: last, Label: s.Label, Key: id, Count: len(recent(s.Requests, t-60))})
 	}
 	sort.Slice(v.Devices, func(i, j int) bool { return v.Devices[i].ID < v.Devices[j].ID })
 	return v
@@ -104,6 +105,24 @@ func (g *gateway) dashboard(w http.ResponseWriter, r *http.Request) {
 			monitor.Execute(w, v)
 			return
 		}
+		if r.PostForm.Has("session") {
+			if !signed || !equal(r.PostForm.Get("csrf"), csrf) {
+				fail(w, 403)
+				return
+			}
+			action := r.PostForm.Get("action")
+			if action == "delete" && r.PostForm.Get("confirm") != "yes" {
+				fail(w, 400)
+				return
+			}
+			status := g.manageSession(r.PostForm.Get("session"), action, r.PostForm.Get("label"))
+			if status != http.StatusSeeOther {
+				fail(w, status)
+				return
+			}
+			http.Redirect(w, r, "/dashboard?manage=1#sessions", status)
+			return
+		}
 		signIn := r.PostForm.Get("action") != "logout"
 		if signIn {
 			v.Username = r.PostForm.Get("username")
@@ -125,7 +144,10 @@ func (g *gateway) dashboard(w http.ResponseWriter, r *http.Request) {
 	if signed {
 		v = g.overview(time.Now())
 		v.CSRF = csrf
-		w.Header().Set("Refresh", "30")
+		v.Managing = r.URL.Query().Get("manage") == "1"
+		if !v.Managing {
+			w.Header().Set("Refresh", "30")
+		}
 	}
 	if status != http.StatusOK {
 		w.WriteHeader(status)
@@ -392,11 +414,12 @@ output { display: block; font: 600 1.45rem/1.3 ui-monospace, SFMono-Regular, Men
 .plot div { flex: 1; text-align: center; min-width: 0; font: 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: var(--ink-subtle); }
 .plot i { display: block; background: var(--bar); border-radius: 3px 3px 0 0; margin-top: 4px; }
 progress { width: 100%; height: 10px; accent-color: var(--bar); margin-top: 8px; }
-.table-wrap { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; overflow: auto; }
-table { width: 100%; text-align: left; border-collapse: collapse; white-space: nowrap; font-size: 0.9rem; }
-th { font-size: 0.8125rem; font-weight: 600; color: var(--ink-muted); background: var(--input-bg); }
-td, th { padding: 11px 16px; border-bottom: 1px solid var(--border); }
-tr:last-child td { border-bottom: 0; }
+.device { background:var(--surface); border:1px solid var(--border); border-radius:12px; padding:16px; margin:10px 0; overflow-wrap:anywhere; }
+.device small { display:block; margin-top:6px; }
+.device form, .device details { margin-top:16px; }
+.device .field { flex:1 1 200px; min-width:0; }
+.device summary { color:var(--warn-ink); cursor:pointer; }
+.device button { min-height:42px; }
 footer { margin-top: 28px; font-size: 0.8125rem; }
 @media (max-width: 420px) {
   .auth-shell { align-items: flex-start; padding-top: 28px; }
@@ -431,11 +454,37 @@ footer { margin-top: 28px; font-size: 0.8125rem; }
     <div class="plot">{{range .Hours}}<div>{{if .}}{{.}}{{end}}<i style="height:clamp(2px, calc({{.}} * 4px), 118px)"></i></div>{{end}}</div>
     <div class="line" style="margin-top:8px"><small>{{.Start}}</small><small>{{.Now}}</small></div>
   </div>
-  <h2>App sessions ({{len .Devices}})</h2>
+  <div class="line" id="sessions"><h2>App sessions ({{len .Devices}})</h2>
+    {{if .Managing}}<a href="/dashboard#sessions">Done</a>{{else if .Devices}}<a href="/dashboard?manage=1#sessions">Manage sessions</a>{{end}}
+  </div>
   {{if .Devices}}
-  <div class="table-wrap"><table><thead><tr><th>Client</th><th>Session</th><th>Last request (UTC)</th><th>Last minute</th></tr></thead><tbody>{{range .Devices}}<tr><td>{{.Client}}</td><td><code>{{.ID}}</code></td><td>{{.Last}}</td><td>{{.Count}} / 12</td></tr>{{end}}</tbody></table></div>
+  {{if .Managing}}<small>Reset clears the session's last-minute count and last request time. Account quotas and token totals stay unchanged.</small>{{end}}
+  {{range .Devices}}
+  <article class="device">
+    <div class="line"><strong>{{if .Label}}{{.Label}} &middot; {{end}}{{.Client}}</strong><span class="quota-val">{{.Count}} / 12 last minute</span></div>
+    <small><code>{{.ID}}</code> &middot; {{.Last}}{{if ne .Last "No requests"}} UTC{{end}}</small>
+    {{if $.Managing}}
+    <form method="post" action="/dashboard">
+      <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="session" value="{{.Key}}">
+      <div class="line"><label class="field">Session name<input type="text" name="label" maxlength="60" value="{{.Label}}" placeholder="e.g. Personal phone"></label>
+      <button class="ghost" name="action" value="rename">Save name</button></div>
+    </form>
+    <form method="post" action="/dashboard">
+      <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="session" value="{{.Key}}">
+      <button class="ghost" name="action" value="reset">Reset usage</button>
+    </form>
+    <details><summary>Delete session</summary>
+      <form class="line" method="post" action="/dashboard">
+        <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="session" value="{{.Key}}">
+        <label><input type="checkbox" name="confirm" value="yes" required> Revoke access and require sign-in again</label>
+        <button class="ghost" name="action" value="delete">Confirm deletion</button>
+      </form>
+    </details>
+    {{end}}
+  </article>
+  {{end}}
   {{else}}<p class="lead">No app sessions yet.</p>{{end}}
-  <footer>Updated {{.Now}}. Refreshes every 30 seconds. Quotas include failed attempts.</footer>
+  <footer>Updated {{.Now}}. {{if .Managing}}Auto-refresh paused while managing sessions.{{else}}Refreshes every 30 seconds.{{end}} Quotas include failed attempts.</footer>
 </main>
 {{else}}
 ` + backdropHTML + `

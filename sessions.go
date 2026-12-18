@@ -4,12 +4,16 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"maps"
 	"net/http"
 	"os"
+	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 type session struct {
+	Label    string `json:",omitempty"`
 	Client   string
 	Requests []int64
 }
@@ -96,6 +100,37 @@ func (g *gateway) revoke(w http.ResponseWriter, r *http.Request) {
 	}
 	slog.Info("session revoked", "session", id[:16])
 	w.WriteHeader(204)
+}
+
+func (g *gateway) manageSession(id, action, label string) int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	s, ok := g.state.Sessions[id]
+	if !ok {
+		return http.StatusNotFound
+	}
+	next := g.state
+	next.Sessions = maps.Clone(next.Sessions)
+	switch action {
+	case "rename":
+		label = strings.TrimSpace(label)
+		if !utf8.ValidString(label) || utf8.RuneCountInString(label) > 60 || strings.ContainsAny(label, "\r\n") {
+			return http.StatusBadRequest
+		}
+		s.Label = label
+		next.Sessions[id] = s
+	case "reset":
+		s.Requests = nil
+		next.Sessions[id] = s
+	case "delete":
+		delete(next.Sessions, id)
+	default:
+		return http.StatusBadRequest
+	}
+	if g.save(next) != nil {
+		return http.StatusServiceUnavailable
+	}
+	return http.StatusSeeOther
 }
 
 func recent(times []int64, cutoff int64) []int64 {
