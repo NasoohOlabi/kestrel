@@ -14,8 +14,9 @@ type session struct {
 	Requests []int64
 }
 type ledger struct {
-	Sessions map[string]session
-	Requests []int64
+	Input, Output int64
+	Sessions      map[string]session
+	Requests      []int64
 }
 
 func (g *gateway) load() error {

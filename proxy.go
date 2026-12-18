@@ -156,6 +156,14 @@ func (g *gateway) proxy(w http.ResponseWriter, r *http.Request) {
 		fail(w, 502)
 		return
 	}
+	g.mu.Lock()
+	next := g.state
+	next.Input += result.Usage.Input
+	next.Output += result.Usage.Output
+	if g.save(next) != nil {
+		slog.Error("failed to record token totals")
+	}
+	g.mu.Unlock()
 	slog.Info("usage", "request", w.Header().Get("X-Request-ID"), "session", id[:16], "model", m["model"], "input_tokens", result.Usage.Input, "output_tokens", result.Usage.Output)
 	w.Write(data)
 }

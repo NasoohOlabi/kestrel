@@ -131,6 +131,8 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch r.Method + " " + r.URL.Path {
 	case "GET /oauth/authorize", "POST /oauth/authorize":
 		g.authorize(w, r)
+	case "GET /dashboard", "POST /dashboard":
+		g.dashboard(w, r)
 	case "POST /oauth/token":
 		g.token(w, r)
 	case "POST /v1/responses":
