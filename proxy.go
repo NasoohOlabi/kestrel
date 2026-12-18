@@ -4,22 +4,11 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 )
-
-func (g *gateway) valid(auth string) bool {
-	token, ok := strings.CutPrefix(auth, "Bearer ")
-	p := strings.Split(token, ".")
-	if !ok || len(p) != 4 || !equal(g.sign(strings.Join(p[:3], ".")), p[3]) {
-		return false
-	}
-	id, err := enc.DecodeString(p[1])
-	exp, e := strconv.ParseInt(p[0], 10, 64)
-	return err == nil && e == nil && g.clients[string(id)] != "" && time.Now().Unix() < exp
-}
 
 type object = map[string]any
 
@@ -110,8 +99,9 @@ func (g *gateway) proxy(w http.ResponseWriter, r *http.Request) {
 		fail(w, 415)
 		return
 	}
-	if !g.requests.allow(20, time.Minute) || !g.daily.allow(300, 24*time.Hour) {
-		fail(w, 429)
+	id := g.sessionID(r.Header.Get("Authorization"))
+	if status := g.reserve(id, time.Now().Unix()); status != 200 {
+		fail(w, status)
 		return
 	}
 	select {
@@ -155,5 +145,17 @@ func (g *gateway) proxy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	io.Copy(w, io.LimitReader(res.Body, 8<<20))
+	data, err := io.ReadAll(io.LimitReader(res.Body, (8<<20)+1))
+	var result struct {
+		Usage struct {
+			Input  int64 `json:"input_tokens"`
+			Output int64 `json:"output_tokens"`
+		} `json:"usage"`
+	}
+	if err != nil || len(data) > 8<<20 || json.Unmarshal(data, &result) != nil {
+		fail(w, 502)
+		return
+	}
+	slog.Info("usage", "request", w.Header().Get("X-Request-ID"), "session", id[:16], "model", m["model"], "input_tokens", result.Usage.Input, "output_tokens", result.Usage.Output)
+	w.Write(data)
 }

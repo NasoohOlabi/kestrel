@@ -56,3 +56,68 @@ func TestRestrictions(t *testing.T) {
 		m["input"] = "hello"
 	}
 }
+
+func TestPersistentSessions(t *testing.T) {
+	path := t.TempDir() + "/state.json"
+	secret := random()
+	open := func() *gateway {
+		g := &gateway{path: path, secret: secret, clients: map[string]string{"app": "callback"}}
+		if err := g.load(); err != nil {
+			t.Fatal(err)
+		}
+		return g
+	}
+	g := open()
+	token, err := g.issue("app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	auth := "Bearer " + token
+	id := g.sessionID(auth)
+	for i := 0; i < 12; i++ {
+		if g.reserve(id, 100) != 200 {
+			t.Fatal(i)
+		}
+	}
+	g = open()
+	if !g.valid(auth) || g.reserve(id, 159) != 429 || g.reserve(id, 160) != 200 {
+		t.Fatal("minute window")
+	}
+	other, err := g.issue("app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 19; i++ {
+		key := id
+		if i >= 11 {
+			key = g.sign(other)
+		}
+		if g.reserve(key, 160) != 200 {
+			t.Fatal(i)
+		}
+	}
+	if g.reserve(g.sign(other), 160) != 429 {
+		t.Fatal("account minute limit")
+	}
+	for i := 0; i < 268; i++ {
+		if g.reserve(id, int64(220+i*60)) != 200 {
+			t.Fatal(i)
+		}
+	}
+	g = open()
+	if g.reserve(id, 20000) != 429 || g.reserve(id, 86500) != 200 {
+		t.Fatal("daily window")
+	}
+	r := httptest.NewRequest("POST", "/oauth/revoke", nil)
+	r.Header.Set("Authorization", auth)
+	w := httptest.NewRecorder()
+	g.revoke(w, r)
+	g = open()
+	if w.Code != 204 || g.valid(auth) || !g.valid("Bearer "+other) {
+		t.Fatal("revocation")
+	}
+	g.secret = random()
+	if g.valid("Bearer " + other) {
+		t.Fatal("secret rotation")
+	}
+}

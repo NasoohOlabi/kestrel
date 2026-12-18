@@ -59,7 +59,9 @@ type gateway struct {
 	clients                               map[string]string
 	mu                                    sync.Mutex
 	codes                                 map[string]grant
-	login, requests, daily                limit
+	path                                  string
+	state                                 ledger
+	login, exchanges                      limit
 	slots                                 chan struct{}
 	http                                  *http.Client
 }
@@ -91,6 +93,13 @@ func main() {
 		if err != nil || id == "" || u.Scheme != strings.ToLower(u.Scheme) || !strings.Contains(u.Scheme, ".") || u.Host != "" || u.Path != "/oauth2redirect" || uri != u.Scheme+":/oauth2redirect" {
 			log.Fatal("invalid callback")
 		}
+	}
+	g.path = env("STATE_FILE")
+	if g.path == "" {
+		log.Fatal("STATE_FILE must point to a writable persistent volume")
+	}
+	if err := g.load(); err != nil {
+		log.Fatal(err)
 	}
 	port := env("PORT")
 	if port == "" {
@@ -125,7 +134,9 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "POST /oauth/token":
 		g.token(w, r)
 	case "POST /v1/responses":
-		g.proxy(w, r)
+		g.trace(w, r)
+	case "POST /oauth/revoke":
+		g.revoke(w, r)
 	default:
 		fail(w, 404)
 	}
@@ -133,7 +144,7 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 var safe = regexp.MustCompile("^[A-Za-z0-9._~-]{16,256}$")
 var challenge = regexp.MustCompile("^[A-Za-z0-9_-]{43}$")
-var page = template.Must(template.New("login").Parse(`<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><title>Kestrel</title><h2>Kestrel | Authorize {{.}}</h2><p>Allow this app to make OpenAI requests for 15 minutes. Only continue if you started sign-in in this app.</p><form method="post"><label>Username <input name="username" autocomplete="username" required></label><p><label>Password <input name="password" type="password" autocomplete="current-password" required></label></p><button>Sign in and allow</button></form>`))
+var page = template.Must(template.New("login").Parse(`<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><title>Kestrel</title><h2>Kestrel | Authorize {{.}}</h2><p>Allow this app to make OpenAI requests until you revoke access. Only continue if you started sign-in in this app.</p><form method="post"><label>Username <input name="username" autocomplete="username" required></label><p><label>Password <input name="password" type="password" autocomplete="current-password" required></label></p><button>Sign in and allow</button></form>`))
 
 func form(w http.ResponseWriter, r *http.Request) bool {
 	r.Body = http.MaxBytesReader(w, r.Body, 8192)
@@ -186,6 +197,10 @@ func (g *gateway) token(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	f := r.PostForm.Get
+	if !g.exchanges.allow(30, time.Minute) {
+		fail(w, 429)
+		return
+	}
 	code := f("code")
 	v := f("code_verifier")
 	g.mu.Lock()
@@ -193,9 +208,13 @@ func (g *gateway) token(w http.ResponseWriter, r *http.Request) {
 	if ok && time.Now().Before(a.until) && a.client == f("client_id") && g.clients[a.client] == f("redirect_uri") && f("grant_type") == "authorization_code" && len(v) >= 43 && len(v) <= 128 && safe.MatchString(v) && equal(digest(v), a.challenge) {
 		delete(g.codes, code)
 		g.mu.Unlock()
-		body := fmt.Sprintf("%d.%s.%s", time.Now().Unix()+900, enc.EncodeToString([]byte(a.client)), random())
+		token, err := g.issue(a.client)
+		if err != nil {
+			fail(w, 503)
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(map[string]any{"access_token": body + "." + g.sign(body), "token_type": "Bearer", "expires_in": 900})
+		json.NewEncoder(w).Encode(map[string]any{"access_token": token, "token_type": "Bearer"})
 		return
 	}
 	g.mu.Unlock()
