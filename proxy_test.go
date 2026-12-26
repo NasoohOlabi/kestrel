@@ -77,7 +77,7 @@ func TestProxyTokenLimits(t *testing.T) {
 		{0.0, false}, {1.0, true}, {4096.0, true}, {4097.0, false}, {"1200", false}, {nil, false},
 	} {
 		m := object{"model": "gpt-5.4-mini", "input": "hello", "max_output_tokens": tc.limit}
-		if allowed(m) != tc.want {
+		if allowed(m, false) != tc.want {
 			t.Errorf("limit %v: want allowed=%v", tc.limit, tc.want)
 		}
 	}

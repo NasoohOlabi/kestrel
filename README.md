@@ -12,7 +12,7 @@ Use the system browser (e.g. AppAuth), never an embedded WebView. Base URL is ht
 
 ### Setlist Coach
 
-Setlist and Setlist Dev can POST to `/v1/setlist/coach` with the same bearer authentication, request IDs, limits and usage accounting. Send JSON with `date` (Damascus YYYY-MM-DD), `live` and `edit` flags, and `input` containing the context plus up to ten text messages. Optional gzip is supported. Both wire and decoded bodies are limited to 1 MiB. The server attaches the versioned prompt and tool definitions, forces storage off and returns only the message and function call fields in `output`. The service retains no chat state. Large responses use gzip when accepted. The standard Responses route is unchanged.
+Setlist and Setlist Dev can POST to `/v1/setlist/coach` with the same bearer authentication, request IDs, limits and usage accounting. Send JSON with `date` (Damascus YYYY-MM-DD), `live` and `edit` flags, and `input` containing the context plus up to ten text messages. Set `model` to `gpt-6-luna`, `gpt-6.1-terra`, or `gpt-6.2-sol`. Clients omitting it retain the original GPT-5.4 mini default. Optional gzip is supported. Both wire and decoded bodies are limited to 1 MiB. The server attaches the versioned prompt and tool definitions, forces storage off and returns only the message and function call fields in `output`. The service retains no chat state. Large responses use gzip when accepted. The standard Responses route is unchanged.
 
 Generate `assets/setlist-tools-v1.json` from the Setlist checkout with `node scripts/coach-tools.mjs ../kestrel/assets/setlist-tools-v1.json`. Keep v1 compatible with deployed phones.
 
