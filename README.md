@@ -21,3 +21,21 @@ Rolling limits persist across sleep and restarts. Each device session gets 12 re
 Service logs correlate X-Request-ID, session fingerprint, status, duration, model and reported input/output tokens. Warnings fire at 240 and 270 daily attempts and on quota denials. Configure log alerts for those warnings. Request limits cannot enforce a billing cap. Monitor upstream usage. Health checks only report process availability.
 The installed app and / open the dashboard directly when the browser is signed in. Signed-out visitors see the landing page. Open /dashboard with the gateway credentials to monitor rolling quotas, hourly attempts, stored app sessions and cumulative reported tokens. The dashboard refreshes every 30 seconds except while managing sessions. Under App sessions, choose Manage sessions to set or clear a display name, reset the session's minute counter and last request time, or delete the session to revoke its bearer token. Shared limits and token totals are unchanged. Choose Done to resume refresh. Sign out to clear its browser cookie.
 Railway uses RAILWAY_RUN_UID=0 with STATE_FILE=/data/kestrel.json to initialize the root-owned mount. Linux startup drops privileges to UID/GID 65532 before serving.
+
+## CI performance checks
+
+Each PR compares its GitHub merge candidate with the PR base. Pushes to main
+compare against the previous tip. Both binaries use the candidate's
+[gateway fixtures](gateway_test.go) on one runner. Review fixture changes
+alongside the results. Keep fixtures compatible with both revisions.
+
+The performance job summary shows median time, allocated bytes, allocations,
+and raw body bytes for home and login HTML and the outgoing Responses API
+request. The proxy uses in-memory state and a fake upstream, excluding disk,
+network, and model latency. Negative deltas indicate improvements.
+Variable payload sizes or growth above 5% fail CI. A slowdown above 25%
+must appear in both the median and at least six of seven alternating pairs
+to fail. Allocation metrics are informational.
+
+Run a local sample with
+`go test -run '^$' -bench BenchmarkGateway -benchmem -cpu 1 .`.
