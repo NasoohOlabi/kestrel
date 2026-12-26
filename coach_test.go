@@ -77,6 +77,9 @@ func TestCoachRoundTrip(t *testing.T) {
 		t.Fatal(out)
 	}
 	m := requests[0]
+	if m["model"] != "gpt-5.4-mini" {
+		t.Fatal("legacy default changed")
+	}
 	prompt := m["instructions"].(string)
 	if !strings.Contains(prompt, "2026-12-26") || !strings.Contains(prompt, "LIVE SESSION") || !strings.Contains(prompt, "selected Edit plan") || strings.Contains(prompt, "كم") {
 		t.Fatal("instructions")
@@ -92,6 +95,21 @@ func TestCoachRoundTrip(t *testing.T) {
 	legacy := send("/v1/responses", other, []byte(`{"model":"gpt-5.4-mini","input":"hello"}`), "", 200)
 	if legacy != reply || g.state.Input != 333 || g.state.Output != 66 {
 		t.Fatal("legacy or metering changed")
+	}
+	withModel := func(model string) []byte {
+		return packed(t, `{"model":"`+model+`",`+message[1:])
+	}
+	for _, model := range []string{"gpt-6-luna", "gpt-6.1-terra", "gpt-6.2-sol"} {
+		send(coachPath, token, withModel(model), "gzip", 200)
+		if requests[len(requests)-1]["model"] != model {
+			t.Fatalf("did not forward %s", model)
+		}
+	}
+	count := len(requests)
+	send(coachPath, token, withModel("unknown"), "gzip", 400)
+	send("/v1/responses", other, []byte(`{"model":"gpt-6.2-sol","input":"hello"}`), "", 400)
+	if len(requests) != count {
+		t.Fatal("unsupported model reached upstream")
 	}
 }
 

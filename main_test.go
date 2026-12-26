@@ -44,12 +44,12 @@ func TestLogin(t *testing.T) {
 }
 func TestRestrictions(t *testing.T) {
 	m := object{"model": "gpt-5.4-mini", "input": "hello", "store": true}
-	if !allowed(m) || m["store"] != false {
+	if !allowed(m, false) || m["store"] != false {
 		t.Fatal("storage")
 	}
 	for k, v := range (object{"tools": []any{object{"type": "web_search"}}, "max_output_tokens": 5000.0, "previous_response_id": "id", "input": []any{object{"content": []any{object{"type": "input_image", "image_url": "https://example.com"}}}}}) {
 		m[k] = v
-		if allowed(m) {
+		if allowed(m, false) {
 			t.Error(k)
 		}
 		delete(m, k)

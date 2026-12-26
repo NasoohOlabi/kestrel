@@ -12,7 +12,7 @@ import (
 
 type object = map[string]any
 
-func allowed(m object) bool {
+func allowed(m object, coach bool) bool {
 	for k := range m {
 		switch k {
 		case "input", "instructions", "model", "store", "tools", "parallel_tool_calls", "max_output_tokens", "reasoning", "text":
@@ -22,6 +22,10 @@ func allowed(m object) bool {
 	}
 	switch m["model"] {
 	case "gpt-5.4-mini", "gpt-6-luna", "gpt-6.1-terra":
+	case "gpt-6.2-sol":
+		if !coach {
+			return false
+		}
 	default:
 		return false
 	}
@@ -140,7 +144,7 @@ func (g *gateway) proxy(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if !allowed(m) {
+	if !allowed(m, coach) {
 		fail(w, 400)
 		return
 	}

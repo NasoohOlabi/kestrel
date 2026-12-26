@@ -45,6 +45,7 @@ func coachRequest(w http.ResponseWriter, r *http.Request) (object, int) {
 	}
 	var req struct {
 		Date  string `json:"date"`
+		Model string `json:"model"`
 		Live  bool   `json:"live"`
 		Edit  bool   `json:"edit"`
 		Input []struct {
@@ -87,7 +88,11 @@ func coachRequest(w http.ResponseWriter, r *http.Request) (object, int) {
 		}
 		tools = live
 	}
-	return object{"model": "gpt-5.4-mini", "input": input, "instructions": instructions.String(),
+	// Existing v1 clients omit the model. Preserve their original behavior.
+	if req.Model == "" {
+		req.Model = "gpt-5.4-mini"
+	}
+	return object{"model": req.Model, "input": input, "instructions": instructions.String(),
 		"tools": tools, "parallel_tool_calls": false, "max_output_tokens": float64(2400)}, 200
 }
 
