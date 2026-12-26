@@ -20,7 +20,10 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
-      - run: go test ./...
+      - run: go test -count=1 -shuffle=on -coverprofile=coverage.out ./...
+      - run: go tool cover -func=coverage.out
+      - run: go test -race -count=1 -shuffle=on ./...
+      - run: python3 -m unittest discover -s .github
       - run: go vet ./...
       - name: Verify clean SIGTERM exit
         run: |
@@ -30,3 +33,27 @@ jobs:
           curl -fsS --retry 5 --retry-connrefused http://127.0.0.1:18080/healthz
           kill -TERM "$pid"
           wait "$pid"
+
+  performance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.event.before }}
+          path: baseline
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Build identical benchmark fixtures against both revisions
+        run: |
+          cp gateway_test.go baseline/
+          (cd baseline && go test -c -o "$RUNNER_TEMP/base" .)
+          go test -c -o "$RUNNER_TEMP/candidate" .
+      - name: Compare speed and payload sizes
+        run: python3 .github/performance.py "$RUNNER_TEMP/base" "$RUNNER_TEMP/candidate"
