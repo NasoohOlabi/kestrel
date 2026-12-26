@@ -90,6 +90,7 @@ func allowed(m object) bool {
 	return false
 }
 func (g *gateway) proxy(w http.ResponseWriter, r *http.Request) {
+	coach := r.URL.Path == coachPath
 	if !g.valid(r.Header.Get("Authorization")) {
 		w.Header().Set("WWW-Authenticate", "Bearer")
 		fail(w, 401)
@@ -100,6 +101,15 @@ func (g *gateway) proxy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := g.sessionID(r.Header.Get("Authorization"))
+	if coach {
+		g.mu.Lock()
+		client := g.state.Sessions[id].Client
+		g.mu.Unlock()
+		if client != "setlist" && client != "setlist-dev" {
+			fail(w, 403)
+			return
+		}
+	}
 	if status := g.reserve(id, time.Now().Unix()); status != 200 {
 		fail(w, status)
 		return
@@ -111,13 +121,26 @@ func (g *gateway) proxy(w http.ResponseWriter, r *http.Request) {
 		fail(w, 429)
 		return
 	}
-	b, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 12<<20))
-	if err != nil {
-		fail(w, 413)
-		return
-	}
 	var m object
-	if json.Unmarshal(b, &m) != nil || !allowed(m) {
+	if coach {
+		var status int
+		m, status = coachRequest(w, r)
+		if status != 200 {
+			fail(w, status)
+			return
+		}
+	} else {
+		b, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 12<<20))
+		if err != nil {
+			fail(w, 413)
+			return
+		}
+		if json.Unmarshal(b, &m) != nil {
+			fail(w, 400)
+			return
+		}
+	}
+	if !allowed(m) {
 		fail(w, 400)
 		return
 	}
@@ -147,7 +170,8 @@ func (g *gateway) proxy(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	data, err := io.ReadAll(io.LimitReader(res.Body, (8<<20)+1))
 	var result struct {
-		Usage struct {
+		Output json.RawMessage `json:"output"`
+		Usage  struct {
 			Input  int64 `json:"input_tokens"`
 			Output int64 `json:"output_tokens"`
 		} `json:"usage"`
@@ -165,5 +189,9 @@ func (g *gateway) proxy(w http.ResponseWriter, r *http.Request) {
 	}
 	g.mu.Unlock()
 	slog.Info("usage", "request", w.Header().Get("X-Request-ID"), "session", id[:16], "model", m["model"], "input_tokens", result.Usage.Input, "output_tokens", result.Usage.Output)
+	if coach {
+		writeCoachReply(w, r, result.Output)
+		return
+	}
 	w.Write(data)
 }
