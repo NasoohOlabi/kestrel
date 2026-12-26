@@ -197,7 +197,7 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		g.dashboard(w, r)
 	case "POST /oauth/token":
 		g.token(w, r)
-	case "POST /v1/responses":
+	case "POST /v1/responses", "POST " + coachPath:
 		g.trace(w, r)
 	case "POST /oauth/revoke":
 		g.revoke(w, r)

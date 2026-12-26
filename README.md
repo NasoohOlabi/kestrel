@@ -10,6 +10,12 @@ Use the system browser (e.g. AppAuth), never an embedded WebView. Base URL is ht
 2. Within 60 seconds POST form-encoded grant_type=authorization_code, code, client_id, redirect_uri and code_verifier to /oauth/token. The opaque bearer token has no expiry. Encrypt it with an Android Keystore key in private storage excluded from backups. Reuse across launches. On logout POST /oauth/revoke with the same Authorization header (204), then erase it. Sign in again on 401 only. Previous timed tokens require one new login.
 3. POST JSON to /v1/responses with Authorization: Bearer <token>. Native HTTP only. Supports gpt-5.4-mini, gpt-6-luna and gpt-6.1-terra subject to upstream availability. Text, inline images, function calls and structured output only. No streaming. Storage forced off. Maximum 12 MiB request, 4096 output tokens (default 1200).
 
+### Setlist Coach
+
+Setlist and Setlist Dev can POST to `/v1/setlist/coach` with the same bearer authentication, request IDs, limits and usage accounting. Send JSON with `date` (Damascus YYYY-MM-DD), `live` and `edit` flags, and `input` containing the context plus up to ten text messages. Optional gzip is supported. Both wire and decoded bodies are limited to 1 MiB. The server attaches the versioned prompt and tool definitions, forces storage off and returns only the message and function call fields in `output`. The service retains no chat state. Large responses use gzip when accepted. The standard Responses route is unchanged.
+
+Generate `assets/setlist-tools-v1.json` from the Setlist checkout with `node scripts/coach-tools.mjs ../kestrel/assets/setlist-tools-v1.json`. Keep v1 compatible with deployed phones.
+
 ## Operations
 
 Set OPENAI_API_KEY to a dedicated project key, LOGIN_USER to the account name, PASSWORD_HASH to stdout from `go run . hash` with a unique 16+ byte password piped via stdin, and TOKEN_SECRET to 32 random bytes encoded in base64. Use Railway secret variables. RAILWAY_PUBLIC_DOMAIN is supplied by Railway. Rotate TOKEN_SECRET with password changes to invalidate outstanding tokens. Never ship these values in apps.

@@ -1,0 +1,507 @@
+[
+  {
+    "type": "function",
+    "name": "propose_memory",
+    "description": "Suggest one short preference for user approval only when explicitly asked to remember it. This cannot save data.",
+    "strict": false,
+    "parameters": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "type": "object",
+      "properties": {
+        "note": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        }
+      },
+      "required": [
+        "note"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "type": "function",
+    "name": "plan",
+    "description": "Create or revise the workout card. Include a short reply and every step in order. For a speed or phase breakdown use timer intervals. Timer targets are seconds, sets targets are set counts with repsPerSet, counter targets are reps or null for open reps.",
+    "strict": false,
+    "parameters": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "type": "object",
+      "properties": {
+        "mode": {
+          "type": "string",
+          "enum": [
+            "create",
+            "revise"
+          ]
+        },
+        "reply": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "plan": {
+          "type": "object",
+          "properties": {
+            "title": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 80
+            },
+            "date": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "steps": {
+              "minItems": 1,
+              "maxItems": 12,
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "timer",
+                      "counter",
+                      "sets"
+                    ]
+                  },
+                  "label": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  },
+                  "guideId": {
+                    "type": "string",
+                    "enum": [
+                      "ropePushdown",
+                      "pushdown",
+                      "curl",
+                      "facePull",
+                      "fly",
+                      "lateral",
+                      "crunch",
+                      "row",
+                      "lat",
+                      "legPress",
+                      "chest",
+                      "extension",
+                      "legCurl",
+                      "shoulder",
+                      "pullup",
+                      "abs",
+                      "pec",
+                      "walk",
+                      "calf",
+                      "straight",
+                      "overhead",
+                      "cablePress",
+                      "hammer",
+                      "machineCurl",
+                      "triceps",
+                      "dumbbell",
+                      "pushup",
+                      "freePull"
+                    ]
+                  },
+                  "target": {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 3600
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "repsPerSet": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "intervals": {
+                    "minItems": 2,
+                    "maxItems": 24,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "seconds": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 3600
+                        },
+                        "label": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 80
+                        }
+                      },
+                      "required": [
+                        "seconds",
+                        "label"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "id": {
+                    "type": "string",
+                    "maxLength": 64
+                  },
+                  "kg": {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  "assisted": {
+                    "type": "boolean"
+                  },
+                  "restSeconds": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 900
+                  },
+                  "details": {
+                    "default": "",
+                    "type": "string",
+                    "maxLength": 240
+                  }
+                },
+                "required": [
+                  "kind",
+                  "label",
+                  "target",
+                  "details"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": [
+            "title",
+            "date",
+            "steps"
+          ],
+          "additionalProperties": false
+        },
+        "focusId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "mode",
+        "reply",
+        "plan"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "type": "function",
+    "name": "widget",
+    "description": "Show a training card. Target is seconds for timer, sets for sets, reps or null for an open-ended counter. Use intervals for a timed breakdown.",
+    "strict": false,
+    "parameters": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "timer",
+            "counter",
+            "sets"
+          ]
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "guideId": {
+          "type": "string",
+          "enum": [
+            "ropePushdown",
+            "pushdown",
+            "curl",
+            "facePull",
+            "fly",
+            "lateral",
+            "crunch",
+            "row",
+            "lat",
+            "legPress",
+            "chest",
+            "extension",
+            "legCurl",
+            "shoulder",
+            "pullup",
+            "abs",
+            "pec",
+            "walk",
+            "calf",
+            "straight",
+            "overhead",
+            "cablePress",
+            "hammer",
+            "machineCurl",
+            "triceps",
+            "dumbbell",
+            "pushup",
+            "freePull"
+          ]
+        },
+        "target": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 3600
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "repsPerSet": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "intervals": {
+          "minItems": 2,
+          "maxItems": 24,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "seconds": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 3600
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 80
+              }
+            },
+            "required": [
+              "seconds",
+              "label"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "kind",
+        "label",
+        "target"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "type": "function",
+    "name": "draft",
+    "description": "Propose one completed exercise for user review.",
+    "strict": false,
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "workout": {
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "treadmill"
+                },
+                "date": {
+                  "type": "string",
+                  "format": "date",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+                },
+                "minutes": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "speed": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "incline": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "peak": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "moderate": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "vigorous": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "notes": {
+                  "type": "string",
+                  "maxLength": 4000
+                }
+              },
+              "required": [
+                "kind",
+                "date",
+                "minutes",
+                "speed",
+                "incline",
+                "peak",
+                "moderate",
+                "vigorous",
+                "notes"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "strength"
+                },
+                "date": {
+                  "type": "string",
+                  "format": "date",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+                },
+                "exercise": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100
+                },
+                "sets": {
+                  "minItems": 1,
+                  "maxItems": 100,
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "kg": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "assisted": {
+                  "type": "boolean"
+                },
+                "notes": {
+                  "type": "string",
+                  "maxLength": 4000
+                }
+              },
+              "required": [
+                "kind",
+                "date",
+                "exercise",
+                "sets",
+                "kg",
+                "assisted",
+                "notes"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "note"
+                },
+                "date": {
+                  "type": "string",
+                  "format": "date",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+                },
+                "notes": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 4000
+                }
+              },
+              "required": [
+                "kind",
+                "date",
+                "notes"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        }
+      },
+      "required": [
+        "workout"
+      ]
+    }
+  }
+]
