@@ -93,22 +93,22 @@ func allowed(m object, coach bool) bool {
 	}
 	return false
 }
-func (g *gateway) proxy(w http.ResponseWriter, r *http.Request) {
+
+func (g *gateway) proxy(w *audit, r *http.Request, id string) {
 	coach := r.URL.Path == coachPath
-	if !g.valid(r.Header.Get("Authorization")) {
+	client := g.sessionClient(id)
+	if client == "" {
 		w.Header().Set("WWW-Authenticate", "Bearer")
 		fail(w, 401)
 		return
 	}
-	if strings.Split(r.Header.Get("Content-Type"), ";")[0] != "application/json" {
+	if media, _, _ := strings.Cut(r.Header.Get("Content-Type"), ";"); media != "application/json" {
 		fail(w, 415)
 		return
 	}
-	id := g.sessionID(r.Header.Get("Authorization"))
+	limit := int64(12 << 20)
 	if coach {
-		g.mu.Lock()
-		client := g.state.Sessions[id].Client
-		g.mu.Unlock()
+		limit = coachLimit
 		if client != "setlist" && client != "setlist-dev" {
 			fail(w, 403)
 			return
@@ -125,24 +125,29 @@ func (g *gateway) proxy(w http.ResponseWriter, r *http.Request) {
 		fail(w, 429)
 		return
 	}
+	// A 500 KiB photo takes over a minute at 64 kbit/s. Extend only
+	// admitted uploads, leaving room for the 90s upstream timeout.
+	start := time.Now()
+	rc := http.NewResponseController(w.ResponseWriter)
+	_ = rc.SetReadDeadline(start.Add(2 * time.Minute))
+	_ = rc.SetWriteDeadline(start.Add(4 * time.Minute))
+	b, status := readPayload(w.ResponseWriter, r, limit)
+	w.readTime = time.Since(start)
+	w.decoded = len(b)
+	if status != 200 {
+		fail(w, status)
+		return
+	}
 	var m object
 	if coach {
-		var status int
-		m, status = coachRequest(w, r)
+		m, status = coachRequest(b)
 		if status != 200 {
 			fail(w, status)
 			return
 		}
-	} else {
-		b, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 12<<20))
-		if err != nil {
-			fail(w, 413)
-			return
-		}
-		if json.Unmarshal(b, &m) != nil {
-			fail(w, 400)
-			return
-		}
+	} else if json.Unmarshal(b, &m) != nil {
+		fail(w, 400)
+		return
 	}
 	if !allowed(m, coach) {
 		fail(w, 400)
@@ -156,31 +161,27 @@ func (g *gateway) proxy(w http.ResponseWriter, r *http.Request) {
 	req, _ := http.NewRequestWithContext(r.Context(), "POST", "https://api.openai.com/v1/responses", bytes.NewReader(body))
 	req.Header.Set("Authorization", "Bearer "+g.key)
 	req.Header.Set("Content-Type", "application/json")
-	res, err := g.http.Do(req)
-	if err != nil {
-		fail(w, 502)
-		return
-	}
-	defer res.Body.Close()
-	if res.StatusCode != 200 {
-		switch res.StatusCode {
-		case 400, 413, 429:
-			fail(w, res.StatusCode)
-		default:
-			fail(w, 502)
-		}
+	start = time.Now()
+	data, status := g.fetch(w, req)
+	w.upstreamTime = time.Since(start)
+	w.upstreamBytes = len(data)
+	if status != 200 {
+		fail(w, status)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	data, err := io.ReadAll(io.LimitReader(res.Body, (8<<20)+1))
-	var result struct {
+	type minimalReply struct {
+		Status json.RawMessage `json:"status"`
 		Output json.RawMessage `json:"output"`
-		Usage  struct {
+	}
+	var result struct {
+		minimalReply
+		Usage struct {
 			Input  int64 `json:"input_tokens"`
 			Output int64 `json:"output_tokens"`
 		} `json:"usage"`
 	}
-	if err != nil || len(data) > 8<<20 || json.Unmarshal(data, &result) != nil {
+	if json.Unmarshal(data, &result) != nil {
 		fail(w, 502)
 		return
 	}
@@ -197,5 +198,39 @@ func (g *gateway) proxy(w http.ResponseWriter, r *http.Request) {
 		writeCoachReply(w, r, result.Output)
 		return
 	}
-	w.Write(data)
+	w.Header().Add("Vary", "Prefer")
+	if strings.EqualFold(strings.TrimSpace(r.Header.Get("Prefer")), "return=minimal") {
+		data, err = json.Marshal(result.minimalReply)
+		if err != nil {
+			fail(w, 502)
+			return
+		}
+		w.Header().Set("Preference-Applied", "return=minimal")
+	}
+	writePayload(w, r, data)
+}
+
+func (g *gateway) fetch(w *audit, req *http.Request) ([]byte, int) {
+	res, err := g.http.Do(req)
+	if err != nil {
+		return nil, 502
+	}
+	defer res.Body.Close()
+	w.upstreamStatus = res.StatusCode
+	switch res.StatusCode {
+	case 200:
+	case 400, 413, 429:
+		return nil, res.StatusCode
+	default:
+		return nil, 502
+	}
+	const limit = 8 << 20
+	var data bytes.Buffer
+	if res.ContentLength > 0 && res.ContentLength <= limit {
+		data.Grow(int(res.ContentLength) + bytes.MinRead)
+	}
+	if n, err := data.ReadFrom(io.LimitReader(res.Body, limit+1)); err != nil || n > limit {
+		return nil, 502
+	}
+	return data.Bytes(), 200
 }

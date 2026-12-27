@@ -2,10 +2,8 @@ package main
 
 import (
 	"bytes"
-	"compress/gzip"
 	_ "embed"
 	"encoding/json"
-	"io"
 	"net/http"
 	"strings"
 	"text/template"
@@ -23,26 +21,26 @@ var coachTools []byte
 
 var coachInstructions = template.Must(template.New("coach").Parse(strings.TrimSpace(coachPrompt)))
 
+// These server-owned schemas are read-only. Build the two lists once, with
+// separate backing arrays so live sessions cannot change the full list.
+var allTools, liveTools = loadCoachTools()
+
+func loadCoachTools() (all, live []any) {
+	if err := json.Unmarshal(coachTools, &all); err != nil {
+		panic(err)
+	}
+	for _, tool := range all {
+		name := tool.(object)["name"]
+		if name == "plan" || name == "propose_memory" {
+			live = append(live, tool)
+		}
+	}
+	return all, live
+}
+
 // All user content travels as text input. Only the date and mode flags
 // participate in rendering the fixed instructions.
-func coachRequest(w http.ResponseWriter, r *http.Request) (object, int) {
-	var reader io.Reader = http.MaxBytesReader(w, r.Body, coachLimit)
-	switch r.Header.Get("Content-Encoding") {
-	case "gzip":
-		z, err := gzip.NewReader(reader)
-		if err != nil {
-			return nil, 400
-		}
-		defer z.Close()
-		reader = z
-	case "", "identity":
-	default:
-		return nil, 415
-	}
-	b, err := io.ReadAll(io.LimitReader(reader, coachLimit+1))
-	if len(b) > coachLimit {
-		return nil, 413
-	}
+func coachRequest(b []byte) (object, int) {
 	var req struct {
 		Date  string `json:"date"`
 		Model string `json:"model"`
@@ -53,7 +51,7 @@ func coachRequest(w http.ResponseWriter, r *http.Request) (object, int) {
 			Content string `json:"content"`
 		} `json:"input"`
 	}
-	if err != nil || json.Unmarshal(b, &req) != nil || len(req.Input) < 2 || len(req.Input) > 11 {
+	if json.Unmarshal(b, &req) != nil || len(req.Input) < 2 || len(req.Input) > 11 {
 		return nil, 400
 	}
 	if _, err := time.Parse(time.DateOnly, req.Date); err != nil {
@@ -74,19 +72,9 @@ func coachRequest(w http.ResponseWriter, r *http.Request) (object, int) {
 	if err := coachInstructions.Execute(&instructions, req); err != nil {
 		return nil, 500
 	}
-	var tools []any
-	if json.Unmarshal(coachTools, &tools) != nil {
-		return nil, 500
-	}
+	tools := allTools
 	if req.Live {
-		live := tools[:0]
-		for _, tool := range tools {
-			name := tool.(object)["name"]
-			if name == "plan" || name == "propose_memory" {
-				live = append(live, tool)
-			}
-		}
-		tools = live
+		tools = liveTools
 	}
 	// Existing v1 clients omit the model. Preserve their original behavior.
 	if req.Model == "" {
@@ -122,17 +110,5 @@ func writeCoachReply(w http.ResponseWriter, r *http.Request, raw json.RawMessage
 		fail(w, 502)
 		return
 	}
-	w.Header().Add("Vary", "Accept-Encoding")
-	if len(data) > 512 {
-		for _, enc := range strings.Split(r.Header.Get("Accept-Encoding"), ",") {
-			if strings.EqualFold(strings.TrimSpace(enc), "gzip") {
-				w.Header().Set("Content-Encoding", "gzip")
-				z := gzip.NewWriter(w)
-				defer z.Close()
-				z.Write(data)
-				return
-			}
-		}
-	}
-	w.Write(data)
+	writePayload(w, r, data)
 }

@@ -9,6 +9,10 @@ import (
 	"testing"
 )
 
+func (g *gateway) valid(auth string) bool {
+	return g.sessionClient(g.sessionID(auth)) != ""
+}
+
 func TestLogin(t *testing.T) {
 	g := &gateway{origin: "https://test", user: "test", salt: random(), secret: random(), key: "dummy", clients: map[string]string{"app": "test.app:/oauth2redirect"}, codes: map[string]grant{}}
 	g.hash = password("test", g.salt)

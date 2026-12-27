@@ -5,7 +5,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-PAYLOAD = {"Proxy": "upstream-B/op", "Home": "response-B/op", "Login": "response-B/op"}
+PAYLOAD = {"Proxy": "upstream-B/op", "Home": "response-B/op", "Login": "response-B/op",
+           "Chat": "response-B/op", "Coach": "response-B/op"}
 ROUNDS = 7
 
 

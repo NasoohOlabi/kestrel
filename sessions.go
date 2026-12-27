@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"maps"
 	"net/http"
@@ -78,10 +79,14 @@ func (g *gateway) sessionID(auth string) string {
 	}
 	return g.sign(auth[7:])
 }
-func (g *gateway) valid(auth string) bool {
+func (g *gateway) sessionClient(id string) string {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	return g.clients[g.state.Sessions[g.sessionID(auth)].Client] != ""
+	client := g.state.Sessions[id].Client
+	if g.clients[client] == "" {
+		return ""
+	}
+	return client
 }
 func (g *gateway) revoke(w http.ResponseWriter, r *http.Request) {
 	id := g.sessionID(r.Header.Get("Authorization"))
@@ -169,19 +174,45 @@ func (g *gateway) reserve(id string, now int64) int {
 
 type audit struct {
 	http.ResponseWriter
-	status int
+	status, upstreamStatus       int
+	sent, decoded, upstreamBytes int
+	readTime, upstreamTime       time.Duration
 }
 
 func (a *audit) WriteHeader(n int) { a.status = n; a.ResponseWriter.WriteHeader(n) }
+func (a *audit) Write(p []byte) (int, error) {
+	n, err := a.ResponseWriter.Write(p)
+	a.sent += n
+	return n, err
+}
+
+type upload struct {
+	io.ReadCloser
+	received int
+}
+
+func (u *upload) Read(p []byte) (int, error) {
+	n, err := u.ReadCloser.Read(p)
+	u.received += n
+	return n, err
+}
+
 func (g *gateway) trace(w http.ResponseWriter, r *http.Request) {
-	a := &audit{w, 200}
+	a := &audit{ResponseWriter: w, status: 200}
+	body := &upload{ReadCloser: r.Body}
+	r.Body = body
 	start := time.Now()
 	id := g.sessionID(r.Header.Get("Authorization"))
+	request := random()
+	w.Header().Set("X-Request-ID", request)
+	g.proxy(a, r, id)
 	if id != "" {
 		id = id[:16]
 	}
-	request := random()
-	w.Header().Set("X-Request-ID", request)
-	g.proxy(a, r)
-	slog.Info("response request", "request", request, "session", id, "status", a.status, "elapsed_ms", time.Since(start).Milliseconds())
+	slog.Info("response request", "request", request, "session", id, "route", r.URL.Path,
+		"status", a.status, "elapsed_ms", time.Since(start).Milliseconds(),
+		"request_bytes", body.received, "decoded_bytes", a.decoded, "response_bytes", a.sent,
+		"read_ms", a.readTime.Milliseconds(), "upstream_ms", a.upstreamTime.Milliseconds(),
+		"upstream_status", a.upstreamStatus, "upstream_bytes", a.upstreamBytes,
+		"canceled", r.Context().Err() != nil)
 }
