@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
@@ -80,6 +81,9 @@ func main() {
 		fmt.Println(s + "." + password(p, s))
 		return
 	}
+	// Railway treats plain stderr lines as errors, even for successful calls.
+	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
+	log.SetOutput(os.Stderr) // keep fatal startup errors on stderr
 	env := os.Getenv
 	salt, hash, _ := strings.Cut(env("PASSWORD_HASH"), ".")
 	g := &gateway{origin: "https://" + env("RAILWAY_PUBLIC_DOMAIN"), user: env("LOGIN_USER"), salt: salt, hash: hash, secret: env("TOKEN_SECRET"), key: env("OPENAI_API_KEY"),
@@ -118,7 +122,7 @@ func main() {
 	if err := serve(ctx, &srv, ln); err != nil {
 		log.Fatal(err)
 	}
-	log.Print("shutdown complete")
+	slog.Info("shutdown complete")
 }
 
 func serve(ctx context.Context, srv *http.Server, ln net.Listener) error {
@@ -128,7 +132,7 @@ func serve(ctx context.Context, srv *http.Server, ln net.Listener) error {
 	case err := <-done:
 		return err
 	case <-ctx.Done():
-		log.Print("shutdown requested, draining requests")
+		slog.Info("shutdown requested, draining requests")
 		drain, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		if err := srv.Shutdown(drain); err != nil {
@@ -165,7 +169,9 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				http.Redirect(w, r, "/dashboard", http.StatusFound)
 				return
 			}
-			renderHTML(w, r, http.StatusOK, homePage, nil)
+			h.Set("Content-Type", "text/html; charset=utf-8")
+			h.Set("Content-Security-Policy", htmlCSP)
+			writePayload(w, r, homePage)
 			return
 		case "/favicon.ico":
 			serveAsset(w, r, "image/x-icon", iconICO)

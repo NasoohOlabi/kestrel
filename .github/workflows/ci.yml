@@ -57,3 +57,10 @@ jobs:
           go test -c -o "$RUNNER_TEMP/candidate" .
       - name: Compare speed and payload sizes
         run: python3 .github/performance.py "$RUNNER_TEMP/base" "$RUNNER_TEMP/candidate"
+      - name: Measure client upload and download bytes
+        shell: bash
+        run: |
+          echo '## HTTP/1.1 wire bytes and estimated transfer time at 64 kbit/s' >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          "$RUNNER_TEMP/candidate" -test.run='^$' -test.bench='^BenchmarkWire$' -test.cpu=1 -test.benchtime=200ms | tee -a "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"

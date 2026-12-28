@@ -10,6 +10,14 @@ Use the system browser (e.g. AppAuth), never an embedded WebView. Base URL is ht
 2. Within 60 seconds POST form-encoded grant_type=authorization_code, code, client_id, redirect_uri and code_verifier to /oauth/token. The opaque bearer token has no expiry. Encrypt it with an Android Keystore key in private storage excluded from backups. Reuse across launches. On logout POST /oauth/revoke with the same Authorization header (204), then erase it. Sign in again on 401 only. Previous timed tokens require one new login.
 3. POST JSON to /v1/responses with Authorization: Bearer <token>. Native HTTP only. Supports gpt-5.4-mini, gpt-6-luna and gpt-6.1-terra subject to upstream availability. Text, inline images, function calls and structured output only. No streaming. Storage forced off. Maximum 12 MiB request, 4096 output tokens (default 1200).
 
+### Low-bandwidth transfers
+
+The default Responses reply preserves the full upstream JSON. Clients can opt into each saving independently.
+
+- To compress an upload, send gzip bytes with `Content-Encoding: gzip` and keep `Content-Type: application/json`. Both encoded and decoded requests must fit the route limit. Kestrel returns 413 for oversized requests, 415 for unsupported encodings and 400 for corrupt gzip. After admission the server allows two minutes to read the upload. Network intermediaries and client timeouts can still interrupt it.
+- Allow the HTTP client to negotiate gzip downloads. Kestrel compresses eligible replies over 512 bytes when the compressed body is smaller. Clients that set `Accept-Encoding` themselves may need to handle decompression.
+- On `/v1/responses`, send `Prefer: return=minimal` to receive just `status` and the complete `output` array. The server signals this with `Preference-Applied: return=minimal`. This omits echoed instructions, tools and usage from the download. Token accounting, error responses and upstream requests are unchanged.
+
 ### Setlist Coach
 
 Setlist and Setlist Dev can POST to `/v1/setlist/coach` with the same bearer authentication, request IDs, limits and usage accounting. Send JSON with `date` (Damascus YYYY-MM-DD), `live` and `edit` flags, and `input` containing the context plus up to ten text messages. Set `model` to `gpt-6-luna`, `gpt-6.1-terra`, or `gpt-6.2-sol`. Clients omitting it retain the original GPT-5.4 mini default. Optional gzip is supported. Both wire and decoded bodies are limited to 1 MiB. The server attaches the versioned prompt and tool definitions, forces storage off and returns only the message and function call fields in `output`. The service retains no chat state. Large responses use gzip when accepted. The standard Responses route is unchanged.
@@ -24,7 +32,9 @@ Before rollout mount a persistent volume writable by UID 65532 and set STATE_FIL
 
 Rolling limits persist across sleep and restarts. Each device session gets 12 requests per minute, with 20 per minute and 300 per 24 hours shared across the account. Authenticated JSON attempts count even on validation failures or busy responses. Back off on 429. Three concurrent requests, six login attempts and 30 token exchanges per minute are enforced in memory (concurrency has no time window). Pending codes disappear on restart.
 
-Service logs correlate X-Request-ID, session fingerprint, status, duration, model and reported input/output tokens. Warnings fire at 240 and 270 daily attempts and on quota denials. Configure log alerts for those warnings. Request limits cannot enforce a billing cap. Monitor upstream usage. Health checks only report process availability.
+Service logs correlate X-Request-ID, session fingerprint, status, duration, model and reported input/output tokens. The JSON request log includes the route, encoded body bytes read and written (`request_bytes`, `response_bytes`), decoded request and upstream reply sizes (`decoded_bytes`, `upstream_bytes`), upload read and decode time (`read_ms`), upstream wait including body read (`upstream_ms`), upstream HTTP status (zero if unavailable) and client cancellation. Byte counts exclude headers. A write does not confirm delivery. Compare with Railway HTTP logs for edge disconnects. No request or response content is logged.
+
+Warnings fire at 240 and 270 daily attempts and on quota denials. Configure log alerts for those warnings. Request limits cannot enforce a billing cap. Monitor upstream usage. Health checks only report process availability.
 The installed app and / open the dashboard directly when the browser is signed in. Signed-out visitors see the landing page. Open /dashboard with the gateway credentials to monitor rolling quotas, hourly attempts, stored app sessions and cumulative reported tokens. The dashboard refreshes every 30 seconds except while managing sessions. Under App sessions, choose Manage sessions to set or clear a display name, reset the session's minute counter and last request time, or delete the session to revoke its bearer token. Shared limits and token totals are unchanged. Choose Done to resume refresh. Sign out to clear its browser cookie.
 Railway uses RAILWAY_RUN_UID=0 with STATE_FILE=/data/kestrel.json to initialize the root-owned mount. Linux startup drops privileges to UID/GID 65532 before serving.
 
@@ -36,8 +46,8 @@ compare against the previous tip. Both binaries use the candidate's
 alongside the results. Keep fixtures compatible with both revisions.
 
 The performance job summary shows median time, allocated bytes, allocations,
-and raw body bytes for home and login HTML and the outgoing Responses API
-request. The proxy uses in-memory state and a fake upstream, excluding disk,
+and body bytes for home and login HTML, the outgoing Responses API
+request, a compact chat reply and a Coach reply. The proxy uses in-memory state and a fake upstream, excluding disk,
 network, and model latency. Negative deltas indicate improvements.
 Variable payload sizes or growth above 5% fail CI. A slowdown above 25%
 must appear in both the median and at least six of seven alternating pairs
@@ -45,3 +55,11 @@ to fail. Allocation metrics are informational.
 
 Run a local sample with
 `go test -run '^$' -bench BenchmarkGateway -benchmem -cpu 1 .`.
+
+Run `go test -run TestWireBudgets -v -bench BenchmarkWire -cpu 1 .` for
+the [wire fixtures](wire_test.go). A real HTTP/1.1 loopback server measures
+headers, framing and encoded bodies in both directions for chat, a base64
+photo and Coach. Tests enforce separate upload and download budgets. CI also
+reports transfer time estimated at 64 kbit/s (8,000 bytes/s). This excludes
+TCP/IP, TLS, round trips, radio conditions and model latency. The synthetic
+fixtures approximate observed request sizes and contain no production data.

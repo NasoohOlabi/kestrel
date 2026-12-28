@@ -15,7 +15,7 @@ type coachTransport func(*http.Request) (*http.Response, error)
 
 func (f coachTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
-func packed(t *testing.T, data string) []byte {
+func packed(t testing.TB, data string) []byte {
 	t.Helper()
 	var buf bytes.Buffer
 	z := gzip.NewWriter(&buf)

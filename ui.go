@@ -485,7 +485,7 @@ var loginPage = template.Must(template.New("login").Parse(sharedHead + `
 </html>
 `))
 
-var homePage = template.Must(template.New("home").Parse(sharedHead + `
+var homePage = []byte(sharedHead + `
 <title>Kestrel</title>
 </head>
 <body>
@@ -510,7 +510,7 @@ var homePage = template.Must(template.New("home").Parse(sharedHead + `
 </main>
 </body>
 </html>
-`))
+`)
 
 type loginView struct {
 	Signed   bool

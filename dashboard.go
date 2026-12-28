@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"html/template"
 	"net/http"
 	"sort"
@@ -148,6 +149,16 @@ func (g *gateway) dashboard(w http.ResponseWriter, r *http.Request) {
 		if !v.Managing {
 			w.Header().Set("Refresh", "30")
 		}
+	}
+	// Only GET renders without reflecting submitted form fields alongside CSRF.
+	if r.Method == http.MethodGet {
+		var buf bytes.Buffer
+		if err := monitor.Execute(&buf, v); err != nil {
+			fail(w, 500)
+			return
+		}
+		writePayload(w, r, buf.Bytes())
+		return
 	}
 	if status != http.StatusOK {
 		w.WriteHeader(status)
