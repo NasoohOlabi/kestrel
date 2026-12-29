@@ -17,7 +17,7 @@ Only authenticated `saddlebag` sessions can request Fast mode on `/v1/responses`
 The default Responses reply preserves the full upstream JSON. Clients can opt into each saving independently.
 
 - To compress an upload, send gzip bytes with `Content-Encoding: gzip` and keep `Content-Type: application/json`. Both encoded and decoded requests must fit the route limit. Kestrel returns 413 for oversized requests, 415 for unsupported encodings and 400 for corrupt gzip. After admission the server allows two minutes to read the upload. Network intermediaries and client timeouts can still interrupt it.
-- Allow the HTTP client to negotiate gzip downloads. Kestrel compresses eligible replies over 512 bytes when the compressed body is smaller. Clients that set `Accept-Encoding` themselves may need to handle decompression.
+- Allow the HTTP client to negotiate gzip downloads. Kestrel normally compresses eligible replies over 512 bytes when the compressed body is smaller. On the compact Saddlebag route the threshold is 256 bytes and the savings must also cover the encoding header. Clients that set `Accept-Encoding` themselves may need to handle decompression.
 - On `/v1/responses`, send `Prefer: return=minimal` to receive just `status` and the complete `output` array. The server signals this with `Preference-Applied: return=minimal`. This omits echoed instructions, tools and usage from the download. Token accounting, error responses and upstream requests are unchanged.
 
 ### Saddlebag Assistant and Scratch

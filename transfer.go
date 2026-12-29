@@ -101,9 +101,13 @@ func acceptsGzip(h http.Header) bool {
 var gzipWriters = sync.Pool{New: func() any { return gzip.NewWriter(io.Discard) }}
 
 func writePayload(w http.ResponseWriter, r *http.Request, data []byte) {
+	writeCompressed(w, r, data, 512, 0)
+}
+
+func writeCompressed(w http.ResponseWriter, r *http.Request, data []byte, threshold, overhead int) {
 	h := w.Header()
 	h.Add("Vary", "Accept-Encoding")
-	if len(data) > 512 && acceptsGzip(r.Header) {
+	if len(data) > threshold && acceptsGzip(r.Header) {
 		var buf bytes.Buffer
 		z := gzipWriters.Get().(*gzip.Writer)
 		z.Reset(&buf)
@@ -112,7 +116,7 @@ func writePayload(w http.ResponseWriter, r *http.Request, data []byte) {
 		_ = z.Close()
 		z.Reset(io.Discard)
 		gzipWriters.Put(z)
-		if buf.Len() < len(data) {
+		if buf.Len()+overhead < len(data) {
 			data = buf.Bytes()
 			h.Set("Content-Encoding", "gzip")
 		}

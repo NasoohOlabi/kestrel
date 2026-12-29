@@ -209,5 +209,7 @@ func (g *gateway) writeSaddlebag(w http.ResponseWriter, r *http.Request, result 
 			w.Header().Set("Saddlebag-Base", key)
 		}
 	}
-	writePayload(w, r, data)
+	// Compact receipts and draft batches often fit in 256–512 bytes and
+	// still compress well. Include the gzip header in the savings test.
+	writeCompressed(w, r, data, 256, len("Content-Encoding: gzip\r\n"))
 }

@@ -98,6 +98,28 @@ func phoneReply() (*http.Response, error) {
 	return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(ledgerAnswer))}, nil
 }
 
+func TestSaddlebagMediumReplies(t *testing.T) {
+	// Removing metadata can push receipt and exchange replies below the
+	// ordinary 512-byte gzip threshold. They still have many repeated keys.
+	result := minimalReply{Status: json.RawMessage(`"completed"`), Output: json.RawMessage(`[{"type":"message","content":[{"type":"output_text","text":"` + strings.Repeat("expense 12.50 USD ", 17) + `"}]}]`)}
+	g := &gateway{}
+	send := func(encoding string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest("POST", saddlebagPath, nil)
+		r.Header.Set("Accept-Encoding", encoding)
+		g.writeSaddlebag(w, r, result, "", nil, false)
+		return w
+	}
+	plain := send("gzip;q=0")
+	encoded := send("gzip")
+	if plain.Body.Len() <= 256 || plain.Body.Len() > 512 || encoded.Body.Len()+24 >= plain.Body.Len() {
+		t.Fatal("medium download budget", plain.Body.Len(), encoded.Body.Len())
+	}
+	if !bytes.Equal(unpack(t, encoded), plain.Body.Bytes()) {
+		t.Fatal("compressed reply changed content")
+	}
+}
+
 func TestSaddlebagLink(t *testing.T) {
 	var sent []object
 	g, other := fixtureGateway(t, func(r *http.Request) (*http.Response, error) {
