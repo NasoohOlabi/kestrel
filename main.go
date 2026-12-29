@@ -66,6 +66,7 @@ type gateway struct {
 	path                                  string
 	state                                 ledger
 	turns                                 map[turnKey]*coachTurn
+	bases                                 map[string]saddlebagBase
 	login, exchanges                      limit
 	slots                                 chan struct{}
 	http                                  *http.Client
@@ -204,7 +205,7 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		g.dashboard(w, r)
 	case "POST /oauth/token":
 		g.token(w, r)
-	case "POST /v1/responses", "POST " + coachPath:
+	case "POST /v1/responses", "POST " + coachPath, "POST " + saddlebagPath:
 		g.trace(w, r)
 	case "POST /oauth/revoke":
 		g.revoke(w, r)
