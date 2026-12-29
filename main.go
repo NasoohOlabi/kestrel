@@ -65,6 +65,7 @@ type gateway struct {
 	codes                                 map[string]grant
 	path                                  string
 	state                                 ledger
+	turns                                 map[turnKey]*coachTurn
 	login, exchanges                      limit
 	slots                                 chan struct{}
 	http                                  *http.Client

@@ -69,7 +69,7 @@ func TestManageSessions(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Now().Unix()
-	if g.reserve(id, now) != 200 || g.reserve(g.sign(other), now) != 200 {
+	if g.reserve(id, now, http.Header{}) != 200 || g.reserve(g.sign(other), now, http.Header{}) != 200 {
 		t.Fatal("reserve")
 	}
 	w := httptest.NewRecorder()

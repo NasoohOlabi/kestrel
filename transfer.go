@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"compress/gzip"
+	"compress/zlib"
 	"errors"
 	"io"
 	"net/http"
@@ -14,6 +15,10 @@ import (
 // Bound both the compressed upload and its expansion. Read to EOF so gzip
 // verifies the checksum before we send anything upstream.
 func readPayload(w http.ResponseWriter, r *http.Request, limit int64) ([]byte, int) {
+	return readEncoded(w, r, limit, nil)
+}
+
+func readEncoded(w http.ResponseWriter, r *http.Request, limit int64, dictionary []byte) ([]byte, int) {
 	if r.ContentLength > limit {
 		return nil, http.StatusRequestEntityTooLarge
 	}
@@ -27,6 +32,16 @@ func readPayload(w http.ResponseWriter, r *http.Request, limit int64) ([]byte, i
 		}
 	case "gzip":
 		z, err := gzip.NewReader(reader)
+		if err != nil {
+			return nil, payloadError(err)
+		}
+		defer z.Close()
+		reader = io.LimitReader(z, limit+1)
+	case "deflate":
+		if dictionary == nil {
+			return nil, http.StatusUnsupportedMediaType
+		}
+		z, err := zlib.NewReaderDict(reader, dictionary)
 		if err != nil {
 			return nil, payloadError(err)
 		}
