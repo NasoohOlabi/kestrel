@@ -8,6 +8,7 @@ import (
 	"maps"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -103,6 +104,7 @@ func (g *gateway) revoke(w http.ResponseWriter, r *http.Request) {
 		fail(w, 503)
 		return
 	}
+	g.forgetTurns(id)
 	slog.Info("session revoked", "session", id[:16])
 	w.WriteHeader(204)
 }
@@ -135,6 +137,9 @@ func (g *gateway) manageSession(id, action, label string) int {
 	if g.save(next) != nil {
 		return http.StatusServiceUnavailable
 	}
+	if action == "delete" {
+		g.forgetTurns(id)
+	}
 	return http.StatusSeeOther
 }
 
@@ -144,7 +149,7 @@ func recent(times []int64, cutoff int64) []int64 {
 	}
 	return times
 }
-func (g *gateway) reserve(id string, now int64) int {
+func (g *gateway) reserve(id string, now int64, headers http.Header) int {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	next := g.state
@@ -154,7 +159,21 @@ func (g *gateway) reserve(id string, now int64) int {
 	}
 	minute := recent(s.Requests, now-60)
 	day := recent(next.Requests, now-86400)
-	if len(minute) >= 12 || len(recent(day, now-60)) >= 20 || len(day) >= 300 {
+	account := recent(day, now-60)
+	// Each rolling window has its own next opening. Tell the phone when all
+	// three will allow a request, so it needn't spend retries probing us.
+	var wait int64
+	if len(minute) >= 12 {
+		wait = minute[len(minute)-12] + 60 - now
+	}
+	if len(account) >= 20 {
+		wait = max(wait, account[len(account)-20]+60-now)
+	}
+	if len(day) >= 300 {
+		wait = max(wait, day[len(day)-300]+86400-now)
+	}
+	if wait > 0 {
+		headers.Set("Retry-After", strconv.FormatInt(wait, 10))
 		slog.Warn("usage limited", "session", id[:16], "minute", len(minute), "day", len(day))
 		return 429
 	}
@@ -174,9 +193,9 @@ func (g *gateway) reserve(id string, now int64) int {
 
 type audit struct {
 	http.ResponseWriter
-	status, upstreamStatus       int
-	sent, decoded, upstreamBytes int
-	readTime, upstreamTime       time.Duration
+	status, upstreamStatus, streamStatus int
+	sent, decoded, upstreamBytes         int
+	readTime, upstreamTime               time.Duration
 }
 
 func (a *audit) WriteHeader(n int) { a.status = n; a.ResponseWriter.WriteHeader(n) }
@@ -211,6 +230,7 @@ func (g *gateway) trace(w http.ResponseWriter, r *http.Request) {
 	}
 	slog.Info("response request", "request", request, "session", id, "route", r.URL.Path,
 		"status", a.status, "elapsed_ms", time.Since(start).Milliseconds(),
+		"stream_status", a.streamStatus,
 		"request_bytes", body.received, "decoded_bytes", a.decoded, "response_bytes", a.sent,
 		"read_ms", a.readTime.Milliseconds(), "upstream_ms", a.upstreamTime.Milliseconds(),
 		"upstream_status", a.upstreamStatus, "upstream_bytes", a.upstreamBytes,

@@ -12,6 +12,19 @@ import (
 
 type object = map[string]any
 
+type minimalReply struct {
+	Status json.RawMessage `json:"status"`
+	Output json.RawMessage `json:"output"`
+}
+
+type modelResult struct {
+	minimalReply
+	Usage struct {
+		Input  int64 `json:"input_tokens"`
+		Output int64 `json:"output_tokens"`
+	} `json:"usage"`
+}
+
 func allowed(m object, coach bool) bool {
 	for k := range m {
 		switch k {
@@ -114,7 +127,7 @@ func (g *gateway) proxy(w *audit, r *http.Request, id string) {
 			return
 		}
 	}
-	if status := g.reserve(id, time.Now().Unix()); status != 200 {
+	if status := g.reserve(id, time.Now().Unix(), w.Header()); status != 200 {
 		fail(w, status)
 		return
 	}
@@ -131,7 +144,35 @@ func (g *gateway) proxy(w *audit, r *http.Request, id string) {
 	rc := http.NewResponseController(w.ResponseWriter)
 	_ = rc.SetReadDeadline(start.Add(2 * time.Minute))
 	_ = rc.SetWriteDeadline(start.Add(4 * time.Minute))
-	b, status := readPayload(w.ResponseWriter, r, limit)
+	var dictionary []byte
+	var turn string
+	if coach {
+		turn = r.Header.Get("Setlist-Turn")
+		if turn != "" && !validTurn.MatchString(turn) {
+			fail(w, 400)
+			return
+		}
+		if base := r.Header.Get("Setlist-Base"); base != "" {
+			if turn == "" || r.Header.Get("Content-Encoding") != "deflate" {
+				fail(w, 400)
+				return
+			}
+			switch {
+			case base == dictionaryVersion:
+				dictionary = coachDictionary
+			case validTurn.MatchString(base):
+				dictionary = g.dictionary(turnKey{id, base})
+			case !strings.HasPrefix(base, "v"):
+				fail(w, 400)
+				return
+			}
+			if dictionary == nil {
+				fail(w, 409)
+				return
+			}
+		}
+	}
+	b, status := readEncoded(w.ResponseWriter, r, limit, dictionary)
 	w.readTime = time.Since(start)
 	w.decoded = len(b)
 	if status != 200 {
@@ -140,7 +181,11 @@ func (g *gateway) proxy(w *audit, r *http.Request, id string) {
 	}
 	var m object
 	if coach {
-		m, status = coachRequest(b)
+		protocol := &legacyCoach
+		if turn != "" {
+			protocol = &mobileCoach
+		}
+		m, status = protocol.request(b)
 		if status != 200 {
 			fail(w, status)
 			return
@@ -153,6 +198,9 @@ func (g *gateway) proxy(w *audit, r *http.Request, id string) {
 		fail(w, 400)
 		return
 	}
+	if turn != "" {
+		m["stream"] = true
+	}
 	body, err := json.Marshal(m)
 	if err != nil {
 		fail(w, 400)
@@ -161,6 +209,10 @@ func (g *gateway) proxy(w *audit, r *http.Request, id string) {
 	req, _ := http.NewRequestWithContext(r.Context(), "POST", "https://api.openai.com/v1/responses", bytes.NewReader(body))
 	req.Header.Set("Authorization", "Bearer "+g.key)
 	req.Header.Set("Content-Type", "application/json")
+	if turn != "" {
+		g.linkedCoach(w, r, turnKey{id, turn}, b, req, m["model"].(string))
+		return
+	}
 	start = time.Now()
 	data, status := g.fetch(w, req)
 	w.upstreamTime = time.Since(start)
@@ -170,30 +222,12 @@ func (g *gateway) proxy(w *audit, r *http.Request, id string) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	type minimalReply struct {
-		Status json.RawMessage `json:"status"`
-		Output json.RawMessage `json:"output"`
-	}
-	var result struct {
-		minimalReply
-		Usage struct {
-			Input  int64 `json:"input_tokens"`
-			Output int64 `json:"output_tokens"`
-		} `json:"usage"`
-	}
+	var result modelResult
 	if json.Unmarshal(data, &result) != nil {
 		fail(w, 502)
 		return
 	}
-	g.mu.Lock()
-	next := g.state
-	next.Input += result.Usage.Input
-	next.Output += result.Usage.Output
-	if g.save(next) != nil {
-		slog.Error("failed to record token totals")
-	}
-	g.mu.Unlock()
-	slog.Info("usage", "request", w.Header().Get("X-Request-ID"), "session", id[:16], "model", m["model"], "input_tokens", result.Usage.Input, "output_tokens", result.Usage.Output)
+	g.recordUsage(id, w.Header().Get("X-Request-ID"), m["model"].(string), result)
 	if coach {
 		writeCoachReply(w, r, result.Output)
 		return
@@ -208,6 +242,18 @@ func (g *gateway) proxy(w *audit, r *http.Request, id string) {
 		w.Header().Set("Preference-Applied", "return=minimal")
 	}
 	writePayload(w, r, data)
+}
+
+func (g *gateway) recordUsage(id, request, model string, result modelResult) {
+	g.mu.Lock()
+	next := g.state
+	next.Input += result.Usage.Input
+	next.Output += result.Usage.Output
+	if g.save(next) != nil {
+		slog.Error("failed to record token totals")
+	}
+	g.mu.Unlock()
+	slog.Info("usage", "request", request, "session", id[:16], "model", model, "input_tokens", result.Usage.Input, "output_tokens", result.Usage.Output)
 }
 
 func (g *gateway) fetch(w *audit, req *http.Request) ([]byte, int) {

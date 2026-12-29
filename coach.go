@@ -2,8 +2,10 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
 	_ "embed"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 	"text/template"
@@ -19,28 +21,47 @@ var coachPrompt string
 //go:embed assets/setlist-tools-v1.json
 var coachTools []byte
 
-var coachInstructions = template.Must(template.New("coach").Parse(strings.TrimSpace(coachPrompt)))
+//go:embed assets/setlist-v2.tmpl
+var mobilePrompt string
+
+//go:embed assets/setlist-tools-v2.json
+var mobileTools []byte
+
+// Generated only from public Setlist prompt text and empty example fields.
+// The fingerprint lets either side upgrade independently with gzip fallback.
+//
+//go:embed assets/setlist-dictionary.json
+var coachDictionary []byte
+
+var dictionaryVersion = fmt.Sprintf("v%.6x", sha256.Sum256(coachDictionary))
+
+type coachProtocol struct {
+	instructions *template.Template
+	all, live    []any
+}
+
+var legacyCoach = loadCoach(coachPrompt, coachTools)
+var mobileCoach = loadCoach(mobilePrompt, mobileTools)
 
 // These server-owned schemas are read-only. Build the two lists once, with
 // separate backing arrays so live sessions cannot change the full list.
-var allTools, liveTools = loadCoachTools()
-
-func loadCoachTools() (all, live []any) {
-	if err := json.Unmarshal(coachTools, &all); err != nil {
+func loadCoach(prompt string, tools []byte) coachProtocol {
+	c := coachProtocol{instructions: template.Must(template.New("coach").Parse(strings.TrimSpace(prompt)))}
+	if err := json.Unmarshal(tools, &c.all); err != nil {
 		panic(err)
 	}
-	for _, tool := range all {
+	for _, tool := range c.all {
 		name := tool.(object)["name"]
 		if name == "plan" || name == "propose_memory" {
-			live = append(live, tool)
+			c.live = append(c.live, tool)
 		}
 	}
-	return all, live
+	return c
 }
 
 // All user content travels as text input. Only the date and mode flags
 // participate in rendering the fixed instructions.
-func coachRequest(b []byte) (object, int) {
+func (c *coachProtocol) request(b []byte) (object, int) {
 	var req struct {
 		Date  string `json:"date"`
 		Model string `json:"model"`
@@ -69,12 +90,12 @@ func coachRequest(b []byte) (object, int) {
 		return nil, 400
 	}
 	var instructions bytes.Buffer
-	if err := coachInstructions.Execute(&instructions, req); err != nil {
+	if err := c.instructions.Execute(&instructions, req); err != nil {
 		return nil, 500
 	}
-	tools := allTools
+	tools := c.all
 	if req.Live {
-		tools = liveTools
+		tools = c.live
 	}
 	// Existing v1 clients omit the model. Preserve their original behavior.
 	if req.Model == "" {
@@ -86,6 +107,15 @@ func coachRequest(b []byte) (object, int) {
 
 // Keep only the fields needed to render text, cards and proposals.
 func writeCoachReply(w http.ResponseWriter, r *http.Request, raw json.RawMessage) {
+	data, err := compactCoachReply(raw)
+	if err != nil {
+		fail(w, 502)
+		return
+	}
+	writePayload(w, r, data)
+}
+
+func compactCoachReply(raw json.RawMessage) ([]byte, error) {
 	var items []struct {
 		Type      string `json:"type"`
 		Name      string `json:"name,omitempty"`
@@ -95,9 +125,8 @@ func writeCoachReply(w http.ResponseWriter, r *http.Request, raw json.RawMessage
 			Refusal string `json:"refusal,omitempty"`
 		} `json:"content,omitempty"`
 	}
-	if json.Unmarshal(raw, &items) != nil {
-		fail(w, 502)
-		return
+	if err := json.Unmarshal(raw, &items); err != nil {
+		return nil, err
 	}
 	output := items[:0]
 	for _, item := range items {
@@ -105,10 +134,5 @@ func writeCoachReply(w http.ResponseWriter, r *http.Request, raw json.RawMessage
 			output = append(output, item)
 		}
 	}
-	data, err := json.Marshal(object{"output": output})
-	if err != nil {
-		fail(w, 502)
-		return
-	}
-	writePayload(w, r, data)
+	return json.Marshal(object{"output": output})
 }
