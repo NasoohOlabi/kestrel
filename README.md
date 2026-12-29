@@ -10,6 +10,8 @@ Use the system browser (e.g. AppAuth), never an embedded WebView. Base URL is ht
 2. Within 60 seconds POST form-encoded grant_type=authorization_code, code, client_id, redirect_uri and code_verifier to /oauth/token. The opaque bearer token has no expiry. Encrypt it with an Android Keystore key in private storage excluded from backups. Reuse across launches. On logout POST /oauth/revoke with the same Authorization header (204), then erase it. Sign in again on 401 only. Previous timed tokens require one new login.
 3. POST JSON to /v1/responses with Authorization: Bearer <token>. Native HTTP only. Supports gpt-5.4-mini, gpt-6-luna and gpt-6.1-terra subject to upstream availability. Text, inline images, function calls and structured output only. No streaming. Storage forced off. Maximum 12 MiB request, 4096 output tokens (default 1200).
 
+Only authenticated `saddlebag` sessions can request Fast mode on `/v1/responses`. Include `"service_tier":"fast"` on each chat and tool round that should use the higher rate. Omit the field for normal processing. Other tier values are rejected. The same model restrictions, usage accounting and request limits apply.
+
 ### Low-bandwidth transfers
 
 The default Responses reply preserves the full upstream JSON. Clients can opt into each saving independently.

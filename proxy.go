@@ -25,11 +25,13 @@ type modelResult struct {
 	} `json:"usage"`
 }
 
-func allowed(m object, coach bool) bool {
+func allowed(m object, coach bool, client string) bool {
 	for k := range m {
 		switch k {
 		case "service_tier":
-			if !coach || m[k] != "fast" {
+			// Coach constructs its own request. On the generic route, only
+			// the stable Saddlebag session can opt in to the higher rate.
+			if m[k] != "fast" || (!coach && client != "saddlebag") {
 				return false
 			}
 		case "input", "instructions", "model", "store", "tools", "parallel_tool_calls", "max_output_tokens", "reasoning", "text":
@@ -198,7 +200,7 @@ func (g *gateway) proxy(w *audit, r *http.Request, id string) {
 		fail(w, 400)
 		return
 	}
-	if !allowed(m, coach) {
+	if !allowed(m, coach, client) {
 		fail(w, 400)
 		return
 	}

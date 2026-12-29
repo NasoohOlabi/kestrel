@@ -1,12 +1,72 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 	"strings"
 	"testing"
 )
+
+func TestSaddlebagFastMode(t *testing.T) {
+	var sent []object
+	g, other := fixtureGateway(t, func(r *http.Request) (*http.Response, error) {
+		var payload object
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+			t.Fatal(err)
+		}
+		sent = append(sent, payload)
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(fixtureReply))}, nil
+	})
+	issue := func(client string) string {
+		t.Helper()
+		g.clients[client] = "callback"
+		token, err := g.issue(client)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return "Bearer " + token
+	}
+	stable := issue("saddlebag")
+	if w := exerciseProxy(g, stable, fixtureRequest); w.Code != 200 {
+		t.Fatal(w.Code)
+	}
+	if _, ok := sent[0]["service_tier"]; ok {
+		t.Fatal("standard request changed tier")
+	}
+	fast := func(model string) string {
+		return `{"model":"` + model + `","input":"hello","reasoning":{"effort":"high"},"service_tier":"fast"}`
+	}
+	for _, model := range []string{"gpt-5.4-mini", "gpt-6-luna", "gpt-6.1-terra"} {
+		if w := exerciseProxy(g, stable, fast(model)); w.Code != 200 {
+			t.Fatalf("%s: status %d", model, w.Code)
+		}
+		m := sent[len(sent)-1]
+		if m["model"] != model || m["service_tier"] != "fast" || m["store"] != false || m["reasoning"].(object)["effort"] != "high" {
+			t.Error("changed Fast mode request", model)
+		}
+	}
+	for _, auth := range []string{other, issue("setlist"), issue("saddlebag-dev")} {
+		if w := exerciseProxy(g, auth, fast("gpt-6.1-terra")); w.Code != 400 {
+			t.Error("unexpected tier access on generic route", w.Code)
+		}
+	}
+	for _, body := range []string{
+		fast("gpt-6.2-sol"),
+		`{"model":"gpt-6.1-terra","input":"hello","service_tier":"ultrafast"}`,
+		`{"model":"gpt-6.1-terra","input":"hello","service_tier":true}`,
+		`{"model":"gpt-6.1-terra","input":"hello","service_tier":null}`,
+		`{"model":"gpt-6.1-terra","input":"hello","service_tier":"fast","stream":true}`,
+	} {
+		if w := exerciseProxy(g, stable, body); w.Code != 400 {
+			t.Error("unexpected response", w.Code)
+		}
+	}
+	if len(sent) != 4 || g.state.Input != 4*17 || g.state.Output != 4*5 {
+		t.Error("unexpected upstream calls or token accounting")
+	}
+}
 
 func TestProxyFailures(t *testing.T) {
 	for _, tc := range []struct {
@@ -77,7 +137,7 @@ func TestProxyTokenLimits(t *testing.T) {
 		{0.0, false}, {1.0, true}, {4096.0, true}, {4097.0, false}, {"1200", false}, {nil, false},
 	} {
 		m := object{"model": "gpt-5.4-mini", "input": "hello", "max_output_tokens": tc.limit}
-		if allowed(m, false) != tc.want {
+		if allowed(m, false, "app") != tc.want {
 			t.Errorf("limit %v: want allowed=%v", tc.limit, tc.want)
 		}
 	}
