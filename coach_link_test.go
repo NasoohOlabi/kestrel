@@ -13,7 +13,9 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
+	"unicode/utf16"
 )
 
 const firstKey = "0123456789abcdef0123456789abcdef"
@@ -64,6 +66,53 @@ func delta(t testing.TB, previous, next string) []byte {
 
 func eventResponse(body io.Reader) *http.Response {
 	return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"text/event-stream; charset=utf-8"}}, Body: io.NopCloser(body)}
+}
+
+func TestCoachPreviewBudget(t *testing.T) {
+	// A mobile display holds 500 UTF-16 code units. Flushing gzip, HTTP/2
+	// and TLS for every small token can cost more than the reply itself.
+	synctest.Test(t, func(t *testing.T) {
+		for _, chunk := range []string{"1234567890", "راحة💪", "x"} {
+			in, out := io.Pipe()
+			g := &gateway{http: &http.Client{Transport: fixtureTransport(func(*http.Request) (*http.Response, error) {
+				return eventResponse(in), nil
+			})}}
+			req, err := http.NewRequest("POST", "https://fixture/", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			previews := make(chan []byte, 200)
+			go func() {
+				defer out.Close()
+				for i := 0; i < 100; i++ {
+					fmt.Fprintf(out, "data: {\"type\":\"response.output_text.delta\",\"delta\":%q}\n\n", chunk)
+					time.Sleep(100 * time.Millisecond)
+				}
+				io.WriteString(out, finalEvent)
+			}()
+			_, status := g.streamModel(req, &coachTurn{}, previews)
+			in.Close()
+			count := len(previews)
+			if status != 200 || count < 2 || count > 14 {
+				t.Fatalf("chunk %q, status %d, %d preview flushes in 10 s", chunk, status, count)
+			}
+			close(previews)
+			var text string
+			for line := range previews {
+				var fragment string
+				if err := json.Unmarshal(line, &fragment); err != nil {
+					t.Fatal(err)
+				}
+				if text == "" && fragment != chunk {
+					t.Fatalf("first fragment was withheld: %q", fragment)
+				}
+				text += fragment
+			}
+			if len(utf16.Encode([]rune(text))) > 500 || len(text) > 1024 || !strings.HasPrefix(strings.Repeat(chunk, 100), text) {
+				t.Fatalf("invalid preview for %q: %d bytes", chunk, len(text))
+			}
+		}
+	})
 }
 
 func TestCoachThrottleWaitsForQuota(t *testing.T) {

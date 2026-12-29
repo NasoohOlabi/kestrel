@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"regexp"
 	"time"
+	"unicode/utf16"
 )
 
 // Only Setlist clients explicitly sending a turn key use this protocol.
@@ -202,6 +203,7 @@ func (g *gateway) linkedCoach(w *audit, r *http.Request, key turnKey, raw []byte
 			return
 		case line := <-previews:
 			send(line, true)
+			heartbeat.Reset(4 * time.Second)
 		case <-heartbeat.C:
 			send(nil, true)
 		}
@@ -232,7 +234,9 @@ func (g *gateway) streamModel(req *http.Request, turn *coachTurn, previews chan<
 	scan.Buffer(make([]byte, 4096), limit)
 	var pending bytes.Buffer
 	last := time.Time{}
-	sent := 0
+	// Match the phone's 500 UTF-16 code unit preview and limit wire size.
+	// Once the next delta no longer fits, only the final reply is useful.
+	bytesLeft, unitsLeft := 1024, 500
 	for scan.Scan() {
 		line, ok := bytes.CutPrefix(scan.Bytes(), []byte("data:"))
 		if !ok {
@@ -265,22 +269,30 @@ func (g *gateway) streamModel(req *http.Request, turn *coachTurn, previews chan<
 				}
 			}
 		case "response.output_text.delta":
-			if event.Delta == "" || sent >= 1024 {
+			if event.Delta == "" || unitsLeft <= 0 || bytesLeft <= 0 {
 				continue
 			}
-			if sent+pending.Len()+len(event.Delta) > 1024 {
-				sent = 1024 // Never stitch together non-contiguous text.
+			bytesLeft -= len(event.Delta)
+			if bytesLeft < 0 {
+				continue
+			}
+			for _, r := range event.Delta {
+				unitsLeft -= utf16.RuneLen(r)
+			}
+			if unitsLeft < 0 {
 				continue
 			}
 			pending.WriteString(event.Delta)
-			if time.Since(last) < 250*time.Millisecond {
+			// Show the first token immediately. Batch later tokens so each
+			// gzip flush and HTTP/TLS frame carries a readable phrase.
+			elapsed := time.Since(last)
+			if elapsed < 750*time.Millisecond || (pending.Len() < 64 && elapsed < 1500*time.Millisecond) {
 				continue
 			}
 			line, _ := json.Marshal(pending.String())
 			select {
 			case previews <- line:
 				last = time.Now()
-				sent += pending.Len()
 				pending.Reset()
 			default:
 			}
