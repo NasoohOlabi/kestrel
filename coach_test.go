@@ -105,7 +105,15 @@ func TestCoachRoundTrip(t *testing.T) {
 			t.Fatalf("did not forward %s", model)
 		}
 	}
+	if _, ok := requests[len(requests)-1]["service_tier"]; ok {
+		t.Fatal("standard request changed tier")
+	}
+	send(coachPath, token, packed(t, `{"model":"gpt-6.1-terra","fast":true,`+message[1:]), "gzip", 200)
+	if requests[len(requests)-1]["service_tier"] != "fast" {
+		t.Fatal("missing fast tier")
+	}
 	count := len(requests)
+	send("/v1/responses", other, []byte(`{"model":"gpt-6.1-terra","input":"hello","service_tier":"fast"}`), "", 400)
 	send(coachPath, token, withModel("unknown"), "gzip", 400)
 	send("/v1/responses", other, []byte(`{"model":"gpt-6.2-sol","input":"hello"}`), "", 400)
 	if len(requests) != count {

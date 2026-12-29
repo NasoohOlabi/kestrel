@@ -28,6 +28,10 @@ type modelResult struct {
 func allowed(m object, coach bool) bool {
 	for k := range m {
 		switch k {
+		case "service_tier":
+			if !coach || m[k] != "fast" {
+				return false
+			}
 		case "input", "instructions", "model", "store", "tools", "parallel_tool_calls", "max_output_tokens", "reasoning", "text":
 		default:
 			return false
