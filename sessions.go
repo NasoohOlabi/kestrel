@@ -105,6 +105,7 @@ func (g *gateway) revoke(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	g.forgetTurns(id)
+	delete(g.bases, id)
 	slog.Info("session revoked", "session", id[:16])
 	w.WriteHeader(204)
 }
@@ -139,6 +140,7 @@ func (g *gateway) manageSession(id, action, label string) int {
 	}
 	if action == "delete" {
 		g.forgetTurns(id)
+		delete(g.bases, id)
 	}
 	return http.StatusSeeOther
 }

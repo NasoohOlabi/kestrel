@@ -115,6 +115,7 @@ func allowed(m object, coach bool, client string) bool {
 
 func (g *gateway) proxy(w *audit, r *http.Request, id string) {
 	coach := r.URL.Path == coachPath
+	assistant := r.URL.Path == saddlebagPath
 	client := g.sessionClient(id)
 	if client == "" {
 		w.Header().Set("WWW-Authenticate", "Bearer")
@@ -130,6 +131,19 @@ func (g *gateway) proxy(w *audit, r *http.Request, id string) {
 		limit = coachLimit
 		if client != "setlist" && client != "setlist-dev" {
 			fail(w, 403)
+			return
+		}
+	}
+	var dictionary []byte
+	if assistant {
+		var status int
+		dictionary, status = g.saddlebagUpload(r.Header, id, client)
+		if status != 200 {
+			// A dictionary miss precedes both quota reservation and inference.
+			if status == 409 {
+				w.Header().Set("Saddlebag-Base", "missing")
+			}
+			fail(w, status)
 			return
 		}
 	}
@@ -150,7 +164,6 @@ func (g *gateway) proxy(w *audit, r *http.Request, id string) {
 	rc := http.NewResponseController(w.ResponseWriter)
 	_ = rc.SetReadDeadline(start.Add(2 * time.Minute))
 	_ = rc.SetWriteDeadline(start.Add(4 * time.Minute))
-	var dictionary []byte
 	var turn string
 	if coach {
 		turn = r.Header.Get("Setlist-Turn")
@@ -186,6 +199,7 @@ func (g *gateway) proxy(w *audit, r *http.Request, id string) {
 		return
 	}
 	var m object
+	var remember bool
 	if coach {
 		protocol := &legacyCoach
 		if turn != "" {
@@ -196,11 +210,13 @@ func (g *gateway) proxy(w *audit, r *http.Request, id string) {
 			fail(w, status)
 			return
 		}
+	} else if assistant {
+		m, remember = saddlebagRequest(b)
 	} else if json.Unmarshal(b, &m) != nil {
 		fail(w, 400)
 		return
 	}
-	if !allowed(m, coach, client) {
+	if m == nil || !allowed(m, coach, client) {
 		fail(w, 400)
 		return
 	}
@@ -210,6 +226,10 @@ func (g *gateway) proxy(w *audit, r *http.Request, id string) {
 	body, err := json.Marshal(m)
 	if err != nil {
 		fail(w, 400)
+		return
+	}
+	if assistant && int64(len(body)) > limit {
+		fail(w, 413)
 		return
 	}
 	req, _ := http.NewRequestWithContext(r.Context(), "POST", "https://api.openai.com/v1/responses", bytes.NewReader(body))
@@ -236,6 +256,10 @@ func (g *gateway) proxy(w *audit, r *http.Request, id string) {
 	g.recordUsage(id, w.Header().Get("X-Request-ID"), m["model"].(string), result)
 	if coach {
 		writeCoachReply(w, r, result.Output)
+		return
+	}
+	if assistant {
+		g.writeSaddlebag(w, r, result.minimalReply, id, b, remember)
 		return
 	}
 	w.Header().Add("Vary", "Prefer")
