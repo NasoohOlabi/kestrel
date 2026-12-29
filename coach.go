@@ -65,6 +65,7 @@ func (c *coachProtocol) request(b []byte) (object, int) {
 	var req struct {
 		Date  string `json:"date"`
 		Model string `json:"model"`
+		Fast  bool   `json:"fast"`
 		Live  bool   `json:"live"`
 		Edit  bool   `json:"edit"`
 		Input []struct {
@@ -101,8 +102,12 @@ func (c *coachProtocol) request(b []byte) (object, int) {
 	if req.Model == "" {
 		req.Model = "gpt-5.4-mini"
 	}
-	return object{"model": req.Model, "input": input, "instructions": instructions.String(),
-		"tools": tools, "parallel_tool_calls": false, "max_output_tokens": float64(2400)}, 200
+	request := object{"model": req.Model, "input": input, "instructions": instructions.String(),
+		"tools": tools, "parallel_tool_calls": false, "max_output_tokens": float64(2400)}
+	if req.Fast {
+		request["service_tier"] = "fast"
+	}
+	return request, 200
 }
 
 // Keep only the fields needed to render text, cards and proposals.
