@@ -185,6 +185,32 @@ func TestSaddlebagLink(t *testing.T) {
 	}
 }
 
+func TestSaddlebagAssistantModels(t *testing.T) {
+	var sent object
+	g, _ := fixtureGateway(t, func(r *http.Request) (*http.Response, error) {
+		sent = nil
+		if err := json.NewDecoder(r.Body).Decode(&sent); err != nil {
+			t.Fatal(err)
+		}
+		return phoneReply()
+	})
+	auth := phoneAuth(t, g, "saddlebag")
+	for _, model := range []string{"gpt-6.2-sol", "gpt-6.3-astra"} {
+		for _, profile := range []string{"chat", "explain"} {
+			body := strings.NewReplacer("chat", profile, "gpt-6.1-terra", model).Replace(ledgerQuestion)
+			for _, tier := range []any{"fast", nil} {
+				if tier == nil {
+					body = strings.Replace(body, `"fast":true,`, "", 1)
+				}
+				res := phoneRequest(g, auth, []byte(body), "", "")
+				if res.Code != 200 || sent["model"] != model || sent["service_tier"] != tier {
+					t.Fatalf("%s %s tier %v: status %d, got %v %v", profile, model, tier, res.Code, sent["model"], sent["service_tier"])
+				}
+			}
+		}
+	}
+}
+
 func TestSaddlebagValidationAndPrivacy(t *testing.T) {
 	var sent []object
 	g, _ := fixtureGateway(t, func(r *http.Request) (*http.Response, error) {
@@ -214,11 +240,13 @@ func TestSaddlebagValidationAndPrivacy(t *testing.T) {
 	for _, s := range []string{
 		"{}", ledgerQuestion + ledgerQuestion, strings.Replace(ledgerQuestion, "2026-02-28", "2026-02-29", 1),
 		strings.Replace(ledgerQuestion, "high", "off", 1), strings.Replace(ledgerQuestion, "chat", "unknown", 1),
-		strings.Replace(ledgerQuestion, "true", `"fast"`, 1), strings.Replace(ledgerQuestion, "gpt-6.1-terra", "gpt-6.2-sol", 1),
+		strings.Replace(ledgerQuestion, "true", `"fast"`, 1), strings.Replace(ledgerQuestion, "gpt-6.1-terra", "unknown", 1),
 		strings.Replace(ledgerQuestion, `"fast":true`, `"tools":[]`, 1), strings.Replace(ledgerQuestion, `"fast":true`, `"instructions":"override"`, 1),
 		strings.Replace(photo, "high", "low", 1), strings.Replace(photo, `"model":`, `"fast":true,"model":`, 1),
 		strings.Replace(photo, "data:image/jpeg;base64,abc", "https://example.invalid", 1),
 		strings.Replace(photo, "gpt-6-luna", "gpt-5.4-mini", 1),
+		strings.Replace(photo, "gpt-6-luna", "gpt-6.2-sol", 1),
+		strings.Replace(photo, "gpt-6-luna", "gpt-6.3-astra", 1),
 	} {
 		g.state.Requests = nil
 		id := g.sessionID(auth)

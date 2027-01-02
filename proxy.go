@@ -41,8 +41,12 @@ func allowed(m object, coach bool, client string) bool {
 	}
 	switch m["model"] {
 	case "gpt-5.4-mini", "gpt-6-luna", "gpt-6.1-terra":
+	case "gpt-6.3-astra":
+		if client != "saddlebag" {
+			return false
+		}
 	case "gpt-6.2-sol":
-		if !coach {
+		if !coach && client != "saddlebag" {
 			return false
 		}
 	default:

@@ -38,7 +38,7 @@ func TestSaddlebagFastMode(t *testing.T) {
 	fast := func(model string) string {
 		return `{"model":"` + model + `","input":"hello","reasoning":{"effort":"high"},"service_tier":"fast"}`
 	}
-	for _, model := range []string{"gpt-5.4-mini", "gpt-6-luna", "gpt-6.1-terra"} {
+	for _, model := range []string{"gpt-5.4-mini", "gpt-6-luna", "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.3-astra"} {
 		if w := exerciseProxy(g, stable, fast(model)); w.Code != 200 {
 			t.Fatalf("%s: status %d", model, w.Code)
 		}
@@ -48,12 +48,17 @@ func TestSaddlebagFastMode(t *testing.T) {
 		}
 	}
 	for _, auth := range []string{other, issue("setlist"), issue("saddlebag-dev")} {
+		for _, model := range []string{"gpt-6.2-sol", "gpt-6.3-astra"} {
+			if w := exerciseProxy(g, auth, `{"model":"`+model+`","input":"hello"}`); w.Code != 400 {
+				t.Error("unexpected model access", model, w.Code)
+			}
+		}
 		if w := exerciseProxy(g, auth, fast("gpt-6.1-terra")); w.Code != 400 {
 			t.Error("unexpected tier access on generic route", w.Code)
 		}
 	}
 	for _, body := range []string{
-		fast("gpt-6.2-sol"),
+		fast("unknown"),
 		`{"model":"gpt-6.1-terra","input":"hello","service_tier":"ultrafast"}`,
 		`{"model":"gpt-6.1-terra","input":"hello","service_tier":true}`,
 		`{"model":"gpt-6.1-terra","input":"hello","service_tier":null}`,
@@ -63,7 +68,7 @@ func TestSaddlebagFastMode(t *testing.T) {
 			t.Error("unexpected response", w.Code)
 		}
 	}
-	if len(sent) != 4 || g.state.Input != 4*17 || g.state.Output != 4*5 {
+	if len(sent) != 6 || g.state.Input != 6*17 || g.state.Output != 6*5 {
 		t.Error("unexpected upstream calls or token accounting")
 	}
 }
